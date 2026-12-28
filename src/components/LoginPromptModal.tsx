@@ -1,13 +1,10 @@
-import {Copy, Lock, ShieldCheck, X} from 'lucide-react';
+import {Copy, Lock, X} from 'lucide-react';
 import {useEffect} from 'react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
+import {GoogleSignInButton} from './GoogleSignInButton';
 
-interface LoginPromptModalProps {
-  onOpenAdminLogin: () => void;
-}
-
-export function LoginPromptModal({onOpenAdminLogin}: LoginPromptModalProps) {
+export function LoginPromptModal() {
   const {
     loginPromptOpen,
     loginPromptReason,
@@ -99,31 +96,7 @@ export function LoginPromptModal({onOpenAdminLogin}: LoginPromptModalProps) {
             </div>
           ) : null}
 
-          <button
-            type="button"
-            onClick={() => void signIn()}
-            className="w-full h-12 px-5 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] inline-flex items-center justify-center gap-2.5 hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
-          >
-            <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="currentColor"
-                d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
-              />
-            </svg>
-            <span>Continue with Google</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              closeLoginPrompt();
-              onOpenAdminLogin();
-            }}
-            className="w-full h-10 px-4 rounded-none border border-[#E6E1D9] bg-white text-[#1F1D1B] text-[11px] font-medium uppercase tracking-[0.12em] inline-flex items-center justify-center gap-2 hover:border-[#1F1D1B] transition-colors cursor-pointer"
-          >
-            <ShieldCheck className="w-3.5 h-3.5 text-[#7A232E]" strokeWidth={1.6} />
-            <span>Admin Login</span>
-          </button>
+          <GoogleSignInButton onClick={() => void signIn()} />
 
           <button
             type="button"

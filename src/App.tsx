@@ -546,6 +546,7 @@ function StoreShell() {
             adminSession={adminSession}
             onAdminSessionChange={setAdminSession}
             onNavigateOrders={() => handleTabChange('orders')}
+            onNavigateWishlist={() => handleTabChange('wishlist')}
             onNavigateAlerts={() => handleTabChange('alerts')}
           />
         )}
@@ -636,7 +637,7 @@ function StoreShell() {
       <CartCheckoutDrawer onOrderComplete={() => handleTabChange('orders')} />
 
       {/* Login Required Popup Modal */}
-      <LoginPromptModal onOpenAdminLogin={() => handleTabChange('admin')} />
+      <LoginPromptModal />
 
       {/* Toast Notifications (anchored high when bag drawer is open so totals stay unobstructed) */}
       <div

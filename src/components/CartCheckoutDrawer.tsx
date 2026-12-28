@@ -16,6 +16,7 @@ import {useEffect, useState, type FormEvent} from 'react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
 import {formatMoney, LIMITS, type Order, type PaymentMethod} from '../types';
+import {GoogleSignInButton} from './GoogleSignInButton';
 
 interface CartCheckoutDrawerProps {
   onOrderComplete: (order: Order) => void;
@@ -23,6 +24,25 @@ interface CartCheckoutDrawerProps {
 
 const FREE_SHIPPING_THRESHOLD = 999;
 const FLAT_SHIPPING_FEE = 79;
+
+function normalizeIndianPhone(raw: string): string {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    digits = digits.slice(2);
+  } else if (digits.length === 11 && digits.startsWith('0')) {
+    digits = digits.slice(1);
+  }
+  return digits.slice(0, 10);
+}
+
+function isValidIndianPhone(digits: string): boolean {
+  return /^[6-9][0-9]{9}$/.test(digits) && !/^([6-9])\1{9}$/.test(digits);
+}
+
+function formatIndianPhoneDisplay(digits: string): string {
+  if (digits.length !== 10) return digits;
+  return `+91 ${digits.slice(0, 5)} ${digits.slice(5)}`;
+}
 
 export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
   const {
@@ -173,12 +193,37 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
   const orderTotal = cartSubtotal + shippingFee;
   const remainingForFreeShip = Math.max(0, FREE_SHIPPING_THRESHOLD - cartSubtotal);
 
+  const normalizedPhone = normalizeIndianPhone(phone);
+  const phoneValid = isValidIndianPhone(normalizedPhone);
+  const phoneStatus: 'idle' | 'incomplete' | 'valid' | 'invalid' = !normalizedPhone
+    ? 'idle'
+    : normalizedPhone.length < 10
+      ? /^[0-5]/.test(normalizedPhone)
+        ? 'invalid'
+        : 'incomplete'
+      : phoneValid
+        ? 'valid'
+        : 'invalid';
+  const emailVerifiedByGoogle =
+    Boolean(user.email) &&
+    customerEmail.trim().toLowerCase() === user.email!.trim().toLowerCase();
+
   const handleCheckoutSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
 
     if (!user) {
       setError('Please sign in with Google to link this order to your account for tracking.');
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail.trim())) {
+      setError('Please enter a valid email address for order receipts.');
+      return;
+    }
+
+    if (!isValidIndianPhone(normalizedPhone)) {
+      setError('Please enter a valid 10-digit Indian mobile number starting with 6–9.');
       return;
     }
 
@@ -286,8 +331,8 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
 
       const created = await placeOrder({
         customerName,
-        customerEmail,
-        phone,
+        customerEmail: customerEmail.trim(),
+        phone: `+91 ${normalizedPhone}`,
         address,
         city,
         postalCode,
@@ -314,7 +359,9 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
 
   const stepIndex = step === 'bag' ? 0 : step === 'checkout' ? 1 : 2;
   const inputCls =
-    'w-full min-h-[44px] px-3.5 rounded-none bg-white border border-[#E6E1D9] text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]';
+    'w-full min-h-[44px] px-3.5 rounded-none bg-white border border-[#E6E1D9] text-base sm:text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]';
+  const labelCls =
+    'block text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E] mb-1.5';
 
   return (
     <div
@@ -493,108 +540,209 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                   <p className="mt-1 text-xs text-[#6B655E] leading-relaxed">
                     Your receipt and live studio tracking alerts stay safely connected to your Google account.
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => void signIn()}
-                    className="mt-3 w-full min-h-[42px] rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#5E1A23] cursor-pointer"
-                  >
-                    Sign in with Google
-                  </button>
+                  <div className="mt-3">
+                    <GoogleSignInButton onClick={() => void signIn()} label="Sign in with Google" />
+                  </div>
                 </div>
               ) : null}
 
-              <fieldset className="space-y-3">
+              <fieldset className="space-y-3.5">
                 <legend className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#1F1D1B] mb-2">
                   Delivery details
                 </legend>
-                <input
-                  type="text"
-                  required
-                  minLength={1}
-                  maxLength={LIMITS.NAME_MAX}
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Full name"
-                  className={inputCls}
-                />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="checkout-name" className={labelCls}>
+                    Full Name
+                  </label>
                   <input
-                    type="email"
+                    id="checkout-name"
+                    name="name"
+                    type="text"
+                    autoComplete="name"
                     required
-                    minLength={3}
-                    maxLength={200}
-                    value={customerEmail}
-                    onChange={(e) => setCustomerEmail(e.target.value)}
-                    placeholder="Email address"
-                    className={inputCls}
-                  />
-                  <input
-                    type="tel"
-                    required
-                    minLength={3}
-                    maxLength={LIMITS.PHONE_MAX}
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="10-digit mobile (+91)"
+                    minLength={1}
+                    maxLength={LIMITS.NAME_MAX}
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="Enter your full name"
                     className={inputCls}
                   />
                 </div>
-                <input
-                  type="text"
-                  required
-                  minLength={3}
-                  maxLength={LIMITS.ADDRESS_MAX}
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="House/Flat no., building, area, landmark"
-                  className={inputCls}
-                />
+
+                <div>
+                  <label htmlFor="checkout-email" className={labelCls}>
+                    Email Address
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="checkout-email"
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      required
+                      minLength={3}
+                      maxLength={200}
+                      value={customerEmail}
+                      onChange={(e) => setCustomerEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className={`${inputCls} ${emailVerifiedByGoogle ? 'pr-9 border-[#105B3D]/50' : ''}`}
+                    />
+                    {emailVerifiedByGoogle ? (
+                      <span
+                        title="Verified via Google sign-in"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      >
+                        <CheckCircle2 className="w-4 h-4 text-[#105B3D]" strokeWidth={1.8} />
+                      </span>
+                    ) : null}
+                  </div>
+                  {emailVerifiedByGoogle ? (
+                    <p className="mt-1 text-[11px] text-[#105B3D]">
+                      Verified email from your Google account
+                    </p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <label htmlFor="checkout-phone" className={labelCls}>
+                    Mobile Number (+91)
+                  </label>
+                  <div
+                    className={`flex items-stretch bg-white border focus-within:border-[#7A232E] transition-colors ${
+                      phoneStatus === 'invalid'
+                        ? 'border-[#7A232E] focus-within:border-[#7A232E]'
+                        : phoneStatus === 'valid'
+                          ? 'border-[#105B3D] focus-within:border-[#105B3D]'
+                          : 'border-[#E6E1D9]'
+                    }`}
+                  >
+                    <span className="px-3 flex items-center text-sm font-mono font-medium text-[#3F3A35] bg-[#F3F1ED] border-r border-[#E6E1D9] select-none">
+                      +91
+                    </span>
+                    <input
+                      id="checkout-phone"
+                      name="phone"
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      pattern="[6-9][0-9]{9}"
+                      required
+                      minLength={10}
+                      maxLength={10}
+                      value={normalizedPhone}
+                      onChange={(e) => {
+                        setPhone(normalizeIndianPhone(e.target.value));
+                        setError('');
+                      }}
+                      placeholder="10-digit mobile number"
+                      aria-invalid={phoneStatus === 'invalid'}
+                      aria-describedby="phone-status"
+                      className="flex-1 min-w-0 min-h-[44px] px-3 bg-white text-base sm:text-sm font-mono tabular-nums text-[#1F1D1B] placeholder:font-sans placeholder:text-[#6B655E]/70 focus:outline-none"
+                    />
+                    <span className="w-9 flex items-center justify-center shrink-0 pointer-events-none">
+                      {phoneStatus === 'valid' ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#105B3D]" strokeWidth={1.8} />
+                      ) : phoneStatus === 'invalid' ? (
+                        <AlertCircle className="w-4 h-4 text-[#7A232E]" strokeWidth={1.8} />
+                      ) : null}
+                    </span>
+                  </div>
+                  {phoneStatus === 'valid' ? (
+                    <p id="phone-status" className="mt-1 text-[11px] text-[#105B3D]">
+                      Valid mobile number: {formatIndianPhoneDisplay(normalizedPhone)}
+                    </p>
+                  ) : phoneStatus === 'invalid' ? (
+                    <p id="phone-status" className="mt-1 text-[11px] text-[#7A232E] font-medium">
+                      Enter a valid 10-digit Indian mobile number starting with 6–9.
+                    </p>
+                  ) : phoneStatus === 'incomplete' ? (
+                    <p id="phone-status" className="mt-1 text-[11px] text-[#6B655E]">
+                      {10 - normalizedPhone.length} more digit{10 - normalizedPhone.length === 1 ? '' : 's'} required.
+                    </p>
+                  ) : null}
+                </div>
+
+                <div>
+                  <label htmlFor="checkout-address" className={labelCls}>
+                    Delivery Address
+                  </label>
+                  <input
+                    id="checkout-address"
+                    name="street-address"
+                    type="text"
+                    autoComplete="street-address"
+                    required
+                    minLength={3}
+                    maxLength={LIMITS.ADDRESS_MAX}
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    placeholder="House/Flat no., building, area, landmark"
+                    className={inputCls}
+                  />
+                </div>
+
                 <div className="space-y-2">
                   <div className="grid grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      required
-                      minLength={1}
-                      maxLength={LIMITS.CITY_MAX}
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
-                      placeholder="City & State"
-                      className={inputCls}
-                    />
-                    <div className="relative">
+                    <div>
+                      <label htmlFor="checkout-city" className={labelCls}>
+                        City &amp; State
+                      </label>
                       <input
+                        id="checkout-city"
+                        name="address-level2"
                         type="text"
-                        inputMode="numeric"
-                        pattern="[1-9][0-9]{5}"
+                        autoComplete="address-level2"
                         required
-                        minLength={6}
-                        maxLength={6}
-                        value={postalCode}
-                        onChange={(e) => {
-                          const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
-                          setPostalCode(digits);
-                          setError('');
-                        }}
-                        placeholder="6-digit PIN code"
-                        aria-invalid={pinStatus === 'invalid'}
-                        aria-describedby="pincode-status"
-                        className={`${inputCls} pr-9 font-mono tabular-nums ${
-                          pinStatus === 'invalid'
-                            ? 'border-[#7A232E] focus:border-[#7A232E]'
-                            : pinStatus === 'valid'
-                              ? 'border-[#105B3D] focus:border-[#105B3D]'
-                              : ''
-                        }`}
+                        minLength={1}
+                        maxLength={LIMITS.CITY_MAX}
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        placeholder="City & State"
+                        className={inputCls}
                       />
-                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
-                        {pinStatus === 'checking' ? (
-                          <Loader2 className="w-4 h-4 text-[#6B655E] animate-spin" />
-                        ) : pinStatus === 'valid' ? (
-                          <CheckCircle2 className="w-4 h-4 text-[#105B3D]" strokeWidth={1.8} />
-                        ) : pinStatus === 'invalid' ? (
-                          <AlertCircle className="w-4 h-4 text-[#7A232E]" strokeWidth={1.8} />
-                        ) : null}
-                      </span>
+                    </div>
+                    <div>
+                      <label htmlFor="checkout-pin" className={labelCls}>
+                        PIN Code
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="checkout-pin"
+                          name="postal-code"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="postal-code"
+                          pattern="[1-9][0-9]{5}"
+                          required
+                          minLength={6}
+                          maxLength={6}
+                          value={postalCode}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                            setPostalCode(digits);
+                            setError('');
+                          }}
+                          placeholder="6-digit PIN"
+                          aria-invalid={pinStatus === 'invalid'}
+                          aria-describedby="pincode-status"
+                          className={`${inputCls} pr-9 font-mono tabular-nums ${
+                            pinStatus === 'invalid'
+                              ? 'border-[#7A232E] focus:border-[#7A232E]'
+                              : pinStatus === 'valid'
+                                ? 'border-[#105B3D] focus:border-[#105B3D]'
+                                : ''
+                          }`}
+                        />
+                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                          {pinStatus === 'checking' ? (
+                            <Loader2 className="w-4 h-4 text-[#6B655E] animate-spin" />
+                          ) : pinStatus === 'valid' ? (
+                            <CheckCircle2 className="w-4 h-4 text-[#105B3D]" strokeWidth={1.8} />
+                          ) : pinStatus === 'invalid' ? (
+                            <AlertCircle className="w-4 h-4 text-[#7A232E]" strokeWidth={1.8} />
+                          ) : null}
+                        </span>
+                      </div>
                     </div>
                   </div>
                   {pinMessage ? (
@@ -612,14 +760,21 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                     </p>
                   ) : null}
                 </div>
-                <input
-                  type="text"
-                  maxLength={LIMITS.NOTE_MAX}
-                  value={giftCardNote}
-                  onChange={(e) => setGiftCardNote(e.target.value)}
-                  placeholder="Greeting card note (optional)"
-                  className={inputCls}
-                />
+                <div>
+                  <label htmlFor="checkout-note" className={labelCls}>
+                    Greeting Card Note (Optional)
+                  </label>
+                  <input
+                    id="checkout-note"
+                    name="giftCardNote"
+                    type="text"
+                    maxLength={LIMITS.NOTE_MAX}
+                    value={giftCardNote}
+                    onChange={(e) => setGiftCardNote(e.target.value)}
+                    placeholder="Write a message for the recipient"
+                    className={inputCls}
+                  />
+                </div>
               </fieldset>
 
               <fieldset className="space-y-2.5">
@@ -800,7 +955,13 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
               <button
                 type="submit"
                 form="checkout-form"
-                disabled={submitting || !user || pinStatus === 'invalid' || pinStatus === 'checking'}
+                disabled={
+                  submitting ||
+                  !user ||
+                  phoneStatus === 'invalid' ||
+                  pinStatus === 'invalid' ||
+                  pinStatus === 'checking'
+                }
                 className="w-full min-h-[48px] rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#5E1A23] active:scale-[0.98] disabled:bg-[#E6E1D9] disabled:text-[#6B655E] disabled:cursor-not-allowed transition-all cursor-pointer"
               >
                 {submitting ? (

@@ -107,42 +107,16 @@ export function AdminPanel({adminSessionUsername, onAdminLogout}: AdminPanelProp
     );
   }
 
-  if (!hasCredentialSession && !user) {
+  if (!hasCredentialSession) {
     return (
       <section className="max-w-lg mx-auto px-4 sm:px-6 py-24 text-center">
         <Lock className="w-9 h-9 text-[#B8B1A8] stroke-1 mx-auto mb-4" />
-        <h1 className="font-serif text-4xl font-medium text-[#1F1D1B]">Admin Panel</h1>
-        <p className="mt-2.5 text-sm text-[#6B655E] leading-relaxed">
-          Sign in with your authorized shop owner Google account to manage handmade bouquets, customer orders, flash sale alerts, and reviews.
-        </p>
-        <button
-          type="button"
-          onClick={() => void signIn()}
-          className="mt-7 min-h-[46px] px-7 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] cursor-pointer"
-        >
-          Sign in as Admin
-        </button>
-      </section>
-    );
-  }
-
-  if (!hasCredentialSession && !isAdmin) {
-    return (
-      <section className="max-w-lg mx-auto px-4 sm:px-6 py-24 text-center">
-        <ShieldCheck className="w-9 h-9 text-[#B8B1A8] stroke-1 mx-auto mb-4" />
         <h1 className="font-serif text-3xl font-medium text-[#1F1D1B]">
           Admin Access Restricted
         </h1>
         <p className="mt-2.5 text-sm text-[#6B655E] leading-relaxed">
-          You are currently signed in as <strong>{user?.email}</strong>. Product and order management requires the shop owner account.
+          Please sign in through the <strong>Admin</strong> tab using your shop owner username and password.
         </p>
-        <button
-          type="button"
-          onClick={() => void signOut()}
-          className="mt-6 min-h-[42px] px-5 rounded-none border border-[#7A232E] text-[#7A232E] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#7A232E] hover:text-[#FAF9F7] transition-colors cursor-pointer"
-        >
-          Switch Account
-        </button>
       </section>
     );
   }

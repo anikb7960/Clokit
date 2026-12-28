@@ -2,6 +2,7 @@ import {Heart} from 'lucide-react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
 import type {Product} from '../types';
+import {GoogleSignInButton} from './GoogleSignInButton';
 import {ProductCard} from './ProductCard';
 
 interface WishlistViewProps {
@@ -45,13 +46,13 @@ export function WishlistView({onSelectProduct, onShopClick}: WishlistViewProps) 
         <p className="mt-2.5 text-sm text-[#6B655E] leading-relaxed">
           Sign in with Google to view your saved bouquets and move favorites straight to your bag.
         </p>
-        <button
-          type="button"
-          onClick={() => void signIn()}
-          className="mt-7 min-h-[46px] px-7 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
-        >
-          Sign in with Google
-        </button>
+        <div className="mt-7 flex justify-center">
+          <GoogleSignInButton
+            onClick={() => void signIn()}
+            label="Sign in with Google"
+            fullWidth={false}
+          />
+        </div>
       </section>
     );
   }

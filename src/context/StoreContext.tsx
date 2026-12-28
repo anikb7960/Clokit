@@ -840,17 +840,26 @@ export function StoreProvider({children}: {children: ReactNode}) {
 
       const cleanName = input.customerName.trim().slice(0, LIMITS.NAME_MAX);
       const cleanEmail = input.customerEmail.trim().slice(0, 200);
-      const cleanPhone = input.phone.trim().slice(0, LIMITS.PHONE_MAX);
+      let rawPhoneDigits = input.phone.replace(/\D/g, '');
+      if (rawPhoneDigits.length === 12 && rawPhoneDigits.startsWith('91')) {
+        rawPhoneDigits = rawPhoneDigits.slice(2);
+      } else if (rawPhoneDigits.length === 11 && rawPhoneDigits.startsWith('0')) {
+        rawPhoneDigits = rawPhoneDigits.slice(1);
+      }
       const cleanAddress = input.address.trim().slice(0, LIMITS.ADDRESS_MAX);
       const cleanCity = input.city.trim().slice(0, LIMITS.CITY_MAX);
       const cleanPostal = input.postalCode.trim().slice(0, LIMITS.POSTAL_MAX);
 
-      if (cleanName.length < 1 || cleanEmail.length < 3) {
+      if (cleanName.length < 1 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
         throw new Error('Please enter your name and a valid email address.');
       }
-      if (cleanPhone.length < 3 || cleanAddress.length < 3 || cleanCity.length < 1 || cleanPostal.length < 1) {
-        throw new Error('Please fill in your complete phone number and delivery address.');
+      if (!/^[6-9][0-9]{9}$/.test(rawPhoneDigits) || /^([6-9])\1{9}$/.test(rawPhoneDigits)) {
+        throw new Error('Please enter a valid 10-digit Indian mobile number starting with 6–9.');
       }
+      if (cleanAddress.length < 3 || cleanCity.length < 1 || cleanPostal.length < 1) {
+        throw new Error('Please fill in your complete delivery address.');
+      }
+      const cleanPhone = `+91 ${rawPhoneDigits}`.slice(0, LIMITS.PHONE_MAX);
 
       const orderPayload = {
         id: orderId,

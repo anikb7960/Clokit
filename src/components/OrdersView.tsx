@@ -3,6 +3,7 @@ import {useEffect, useMemo, useState} from 'react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
 import {formatMoney, formatTimestamp, type OrderStatus} from '../types';
+import {GoogleSignInButton} from './GoogleSignInButton';
 
 const STATUS_STEPS: {id: Exclude<OrderStatus, 'cancelled'>; label: string}[] = [
   {id: 'confirmed', label: 'Confirmed'},
@@ -17,6 +18,14 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
   shipped: 'Shipped',
   delivered: 'Delivered',
   cancelled: 'Cancelled',
+};
+
+const PAYMENT_METHOD_LABEL: Record<string, string> = {
+  upi: 'UPI',
+  razorpay: 'Razorpay',
+  stripe: 'Stripe',
+  paypal: 'PayPal',
+  cod: 'Cash on Delivery',
 };
 
 interface OrdersViewProps {
@@ -53,46 +62,53 @@ export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
 
   if (!user) {
     return (
-      <section className="max-w-lg mx-auto px-4 sm:px-6 py-24 text-center">
+      <section className="max-w-lg mx-auto px-4 sm:px-6 py-14 sm:py-24 text-center">
         <img
           src={BRAND_LOGO}
           alt={BRAND_NAME}
-          className="h-20 w-auto aspect-[3/2] object-cover mx-auto mb-5 border border-[#7A232E]/20"
+          className="h-16 sm:h-20 w-auto aspect-[3/2] object-cover mx-auto mb-4 sm:mb-5 border border-[#7A232E]/20"
         />
         <Package className="w-6 h-6 text-[#7A232E] stroke-[1.5] mx-auto mb-2" />
-        <h1 className="font-serif text-4xl font-medium text-[#1F1D1B]">
+        <h1 className="font-serif text-3xl sm:text-4xl font-medium text-[#1F1D1B]">
           Track Your Orders
         </h1>
-        <p className="mt-2.5 text-sm text-[#6B655E] leading-relaxed">
+        <p className="mt-2 text-[13px] sm:text-sm text-[#6B655E] leading-relaxed">
           Sign in with Google to view live progress from studio crafting to doorstep delivery.
         </p>
-        <button
-          type="button"
-          onClick={() => void signIn()}
-          className="mt-7 min-h-[46px] px-7 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
-        >
-          Sign in with Google
-        </button>
+        <div className="mt-7 flex justify-center">
+          <GoogleSignInButton
+            onClick={() => void signIn()}
+            label="Sign in with Google"
+            fullWidth={false}
+          />
+        </div>
       </section>
     );
   }
 
   return (
-    <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-10 py-10 sm:py-14">
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-[#1F1D1B]/10">
-        <div>
-          <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#6B655E]">
+    <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-10 pt-5 pb-10 sm:py-14">
+      <div className="flex items-end justify-between gap-3 pb-4 sm:pb-6 border-b border-[#1F1D1B]/10">
+        <div className="min-w-0">
+          <p className="text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.16em] text-[#6B655E]">
             Account History
+            {customerOrders.length > 0 ? (
+              <span className="ml-1.5 font-mono text-[#7A232E]">
+                ({customerOrders.length})
+              </span>
+            ) : null}
           </p>
-          <h1 className="mt-1 font-serif text-3xl sm:text-4xl font-medium text-[#1F1D1B]">
+          <h1 className="mt-0.5 sm:mt-1 font-serif text-[28px] sm:text-4xl font-medium text-[#1F1D1B] leading-tight">
             Your Orders
           </h1>
-          <p className="mt-1 text-sm text-[#6B655E]">{user.email}</p>
+          <p className="mt-0.5 text-[12.5px] sm:text-sm text-[#6B655E] truncate">
+            {user.email}
+          </p>
         </div>
         <button
           type="button"
           onClick={() => void signOut()}
-          className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#6B655E] hover:text-[#1F1D1B] underline underline-offset-4 cursor-pointer"
+          className="shrink-0 min-h-[36px] flex items-center text-[10.5px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#6B655E] hover:text-[#7A232E] underline underline-offset-4 cursor-pointer"
         >
           Sign out
         </button>
@@ -100,20 +116,20 @@ export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
 
       {/* Dedicated Track Order lookup */}
       {customerOrders.length > 0 ? (
-        <div className="mt-6 bg-white border border-[#1F1D1B]/10 p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="mt-4 sm:mt-6 bg-white border border-[#1F1D1B]/10 p-3.5 sm:p-5">
+          <div className="flex items-center justify-between gap-2 mb-2">
             <label
               htmlFor="orders-track-lookup"
-              className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#7A232E] inline-flex items-center gap-1.5"
+              className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] inline-flex items-center gap-1.5"
             >
-              <Truck className="w-3.5 h-3.5" strokeWidth={1.7} />
-              <span>Track Order by ID or Courier Code</span>
+              <Truck className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
+              <span>Track Order ID or Courier Code</span>
             </label>
             {trackingQuery ? (
               <button
                 type="button"
                 onClick={() => setTrackingQuery('')}
-                className="text-[10px] uppercase tracking-[0.12em] text-[#6B655E] hover:text-[#1F1D1B] inline-flex items-center gap-1 cursor-pointer"
+                className="text-[10px] uppercase tracking-[0.12em] text-[#6B655E] hover:text-[#1F1D1B] inline-flex items-center gap-1 cursor-pointer shrink-0"
               >
                 <X className="w-3 h-3" />
                 <span>Clear</span>
@@ -130,8 +146,8 @@ export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
               type="search"
               value={trackingQuery}
               onChange={(e) => setTrackingQuery(e.target.value)}
-              placeholder="Search order ID (e.g. PL-48219), tracking number, or bouquet name..."
-              className="w-full h-11 pl-9 pr-3 rounded-none bg-[#FAF9F7] border border-[#E6E1D9] text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]"
+              placeholder="Order ID, tracking code, or bouquet"
+              className="w-full min-h-[44px] pl-9 pr-3 rounded-none bg-[#FAF9F7] border border-[#E6E1D9] text-base sm:text-sm text-[#1F1D1B] placeholder:text-[13px] sm:placeholder:text-sm placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]"
             />
           </div>
         </div>
@@ -168,86 +184,97 @@ export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
           </button>
         </div>
       ) : (
-        <div className="mt-6 space-y-6">
+        <div className="mt-4 sm:mt-6 space-y-4 sm:space-y-6">
           {filteredOrders.map((order) => {
             const currentIdx = STATUS_STEPS.findIndex((s) => s.id === order.status);
             const isCancelled = order.status === 'cancelled';
             const isDelivered = order.status === 'delivered';
+            const paymentMethodLabel =
+              PAYMENT_METHOD_LABEL[order.paymentMethod] || order.paymentMethod.toUpperCase();
+            const paymentStatusLabel =
+              order.paymentStatus === 'paid_test'
+                ? 'Test Mode Paid'
+                : order.paymentStatus === 'cod_pending'
+                  ? 'Pay on Delivery'
+                  : order.paymentStatus === 'paid'
+                    ? 'Paid'
+                    : order.paymentStatus;
 
             return (
               <article
                 key={order.id}
-                className="bg-white border border-[#1F1D1B]/10 rounded-none p-5 sm:p-6 space-y-5"
+                className="bg-white border border-[#1F1D1B]/10 rounded-none p-4 sm:p-6 space-y-4 sm:space-y-5"
               >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B655E]">
-                      <span className="font-mono font-medium text-[#1F1D1B] tabular-nums">
+                {/* Header: Order ID + Status + Date on left, Total pinned right */}
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-mono text-[13px] sm:text-sm font-medium text-[#1F1D1B] tabular-nums">
                         {order.orderNumber}
                       </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{formatTimestamp(order.createdAt)}</span>
-                      <span aria-hidden="true">·</span>
                       <span
-                        className={`uppercase tracking-[0.08em] text-[11px] font-medium ${
+                        className={`px-1.5 py-0.5 uppercase tracking-[0.08em] text-[9.5px] sm:text-[10px] font-medium border ${
                           isCancelled
-                            ? 'text-[#7A232E]'
+                            ? 'text-[#7A232E] border-[#7A232E]/25 bg-[#7A232E]/[0.05]'
                             : isDelivered
-                              ? 'text-[#105B3D]'
-                              : 'text-[#7A232E]'
+                              ? 'text-[#105B3D] border-[#105B3D]/25 bg-[#105B3D]/[0.06]'
+                              : 'text-[#7A232E] border-[#7A232E]/20 bg-[#7A232E]/[0.05]'
                         }`}
                       >
                         {STATUS_LABEL[order.status]}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-[#6B655E] capitalize">
-                      {order.paymentMethod === 'cod' ? 'Cash on Delivery' : order.paymentMethod}{' '}
-                      ·{' '}
-                      {order.paymentStatus === 'paid_test'
-                        ? 'Test Mode Paid'
-                        : order.paymentStatus === 'cod_pending'
-                          ? 'Pay on Delivery'
-                          : order.paymentStatus}
+                    <p className="mt-1 text-[11.5px] sm:text-xs text-[#6B655E]">
+                      {formatTimestamp(order.createdAt)} · {paymentMethodLabel} · {paymentStatusLabel}
                     </p>
                   </div>
 
-                  <span className="font-mono text-lg font-medium text-[#1F1D1B] tabular-nums">
+                  <span className="shrink-0 font-mono text-[17px] sm:text-lg font-medium text-[#1F1D1B] tabular-nums leading-tight">
                     {formatMoney(order.total)}
                   </span>
                 </div>
 
+                {/* Centered 4-step tracking progress bar */}
                 {!isCancelled ? (
-                  <ol className="grid grid-cols-4 gap-2 pt-2">
+                  <ol className="grid grid-cols-4 pt-2 pb-1">
                     {STATUS_STEPS.map((step, idx) => {
                       const done = idx <= currentIdx;
+                      const prevDone = idx <= currentIdx;
+                      const nextDone = idx < currentIdx;
+                      const barColorDone = isDelivered ? 'bg-[#105B3D]' : 'bg-[#7A232E]';
                       return (
-                        <li key={step.id} className="flex flex-col items-start gap-2">
-                          <div className="w-full flex items-center gap-1.5 sm:gap-2">
+                        <li key={step.id} className="relative flex flex-col items-center">
+                          {/* Left connector */}
+                          {idx > 0 ? (
                             <span
-                              className={`w-6 h-6 rounded-none flex items-center justify-center shrink-0 border font-mono text-[11px] ${
-                                done
-                                  ? isDelivered
-                                    ? 'bg-[#105B3D] border-[#105B3D] text-[#FAF9F7]'
-                                    : 'bg-[#7A232E] border-[#7A232E] text-[#FAF9F7]'
-                                  : 'bg-[#FAF9F7] border-[#B8B1A8] text-[#6B655E]'
+                              aria-hidden="true"
+                              className={`absolute top-3 left-0 w-1/2 h-[2px] -translate-y-1/2 ${
+                                prevDone ? barColorDone : 'bg-[#E6E1D9]'
                               }`}
-                            >
-                              {done ? <Check className="w-3.5 h-3.5" /> : idx + 1}
-                            </span>
-                            {idx < STATUS_STEPS.length - 1 ? (
-                              <div
-                                className={`h-[2px] flex-1 ${
-                                  idx < currentIdx
-                                    ? isDelivered
-                                      ? 'bg-[#105B3D]'
-                                      : 'bg-[#7A232E]'
-                                    : 'bg-[#E6E1D9]'
-                                }`}
-                              />
-                            ) : null}
-                          </div>
+                            />
+                          ) : null}
+                          {/* Right connector */}
+                          {idx < STATUS_STEPS.length - 1 ? (
+                            <span
+                              aria-hidden="true"
+                              className={`absolute top-3 right-0 w-1/2 h-[2px] -translate-y-1/2 ${
+                                nextDone ? barColorDone : 'bg-[#E6E1D9]'
+                              }`}
+                            />
+                          ) : null}
                           <span
-                            className={`text-[10px] uppercase tracking-[0.08em] font-medium leading-tight ${
+                            className={`relative z-10 w-6 h-6 rounded-none flex items-center justify-center shrink-0 border font-mono text-[11px] ${
+                              done
+                                ? isDelivered
+                                  ? 'bg-[#105B3D] border-[#105B3D] text-[#FAF9F7]'
+                                  : 'bg-[#7A232E] border-[#7A232E] text-[#FAF9F7]'
+                                : 'bg-[#FAF9F7] border-[#B8B1A8] text-[#6B655E]'
+                            }`}
+                          >
+                            {done ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                          </span>
+                          <span
+                            className={`mt-2 text-center text-[9.5px] sm:text-[10px] uppercase tracking-[0.06em] sm:tracking-[0.08em] font-medium leading-tight ${
                               done ? 'text-[#1F1D1B]' : 'text-[#6B655E]'
                             }`}
                           >
@@ -260,10 +287,10 @@ export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
                 ) : null}
 
                 {order.trackingNumber ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#1F1D1B] pt-3 border-t border-[#1F1D1B]/10">
+                  <div className="flex items-center justify-between gap-2 text-xs text-[#1F1D1B] pt-3 border-t border-[#1F1D1B]/10">
                     <div className="flex items-center gap-2 min-w-0">
                       <Truck className="w-4 h-4 text-[#7A232E] shrink-0" strokeWidth={1.6} />
-                      <span className="uppercase tracking-[0.08em] text-[10px] text-[#6B655E]">
+                      <span className="uppercase tracking-[0.08em] text-[10px] text-[#6B655E] shrink-0">
                         Tracking:
                       </span>
                       <span className="font-mono font-medium truncate">{order.trackingNumber}</span>
@@ -274,7 +301,7 @@ export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
                         void navigator.clipboard?.writeText(order.trackingNumber);
                         pushToast('Tracking copied', order.trackingNumber, 'success');
                       }}
-                      className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] hover:underline underline-offset-4 cursor-pointer shrink-0"
+                      className="min-h-[34px] px-2.5 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] border border-[#7A232E]/25 hover:bg-[#7A232E]/[0.05] cursor-pointer shrink-0"
                     >
                       <Copy className="w-3 h-3" strokeWidth={1.7} />
                       <span>Copy</span>
@@ -284,7 +311,7 @@ export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
 
                 <ul className="divide-y divide-[#1F1D1B]/10 border-t border-[#1F1D1B]/10">
                   {order.items.map((item, idx) => (
-                    <li key={`${item.productId}-${idx}`} className="py-3.5 flex items-center gap-3.5">
+                    <li key={`${item.productId}-${idx}`} className="py-3 flex items-center gap-3">
                       <img
                         src={item.imageUrl}
                         alt={item.name}
@@ -292,14 +319,14 @@ export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
                         className="w-12 h-14 object-cover bg-[#F3F1ED] border border-[#1F1D1B]/10 shrink-0"
                       />
                       <div className="flex-1 min-w-0">
-                        <p className="font-serif text-[17px] font-medium text-[#1F1D1B] truncate">
+                        <p className="font-serif text-[16px] sm:text-[17px] font-medium text-[#1F1D1B] truncate leading-snug">
                           {item.name}
                         </p>
-                        <p className="font-mono text-xs text-[#6B655E] tabular-nums">
-                          Qty {item.quantity} · {formatMoney(item.unitPrice)} each
+                        <p className="mt-0.5 font-mono text-[11.5px] sm:text-xs text-[#6B655E] tabular-nums">
+                          Qty {item.quantity} · {formatMoney(item.unitPrice)}
                         </p>
                       </div>
-                      <span className="font-mono text-sm font-medium text-[#1F1D1B] tabular-nums">
+                      <span className="shrink-0 font-mono text-[13px] sm:text-sm font-medium text-[#1F1D1B] tabular-nums">
                         {formatMoney(item.unitPrice * item.quantity)}
                       </span>
                     </li>
@@ -307,17 +334,17 @@ export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
                 </ul>
 
                 {order.giftCardNote ? (
-                  <p className="text-xs text-[#6B655E]">
+                  <p className="text-xs text-[#6B655E] bg-[#FAF9F7] border border-[#1F1D1B]/8 px-3 py-2">
                     Card note: <span className="text-[#1F1D1B]">“{order.giftCardNote}”</span>
                   </p>
                 ) : null}
 
                 {order.status === 'confirmed' ? (
-                  <div className="pt-1 flex justify-end">
+                  <div className="pt-3 border-t border-[#1F1D1B]/10 flex justify-end">
                     <button
                       type="button"
                       onClick={() => void cancelOrder(order.id)}
-                      className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#7A232E] hover:underline underline-offset-4 cursor-pointer"
+                      className="min-h-[38px] px-3.5 text-[10.5px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#7A232E] border border-[#7A232E]/25 hover:bg-[#7A232E]/[0.05] active:bg-[#7A232E]/[0.08] transition-colors cursor-pointer"
                     >
                       Cancel order
                     </button>

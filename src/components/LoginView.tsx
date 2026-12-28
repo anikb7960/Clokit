@@ -1,10 +1,12 @@
 import {
-  ArrowRight,
   Bell,
+  ChevronRight,
   Copy,
   Eye,
   EyeOff,
+  Heart,
   Lock,
+  LogOut,
   Package,
   ShieldCheck,
   User,
@@ -13,6 +15,7 @@ import {useEffect, useState, type FormEvent} from 'react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
 import {AdminPanel} from './AdminPanel';
+import {GoogleSignInButton} from './GoogleSignInButton';
 
 export interface AdminSessionState {
   token: string;
@@ -23,6 +26,7 @@ interface LoginViewProps {
   adminSession: AdminSessionState | null;
   onAdminSessionChange: (session: AdminSessionState | null) => void;
   onNavigateOrders: () => void;
+  onNavigateWishlist: () => void;
   onNavigateAlerts: () => void;
 }
 
@@ -30,18 +34,21 @@ export function LoginView({
   adminSession,
   onAdminSessionChange,
   onNavigateOrders,
+  onNavigateWishlist,
   onNavigateAlerts,
 }: LoginViewProps) {
   const {
     user,
     authReady,
-    isAdmin,
     signIn,
     signOut,
     authError,
     authErrorCode,
     clearAuthError,
     pushToast,
+    customerOrders,
+    wishlistIds,
+    unreadCount,
   } = useStore();
 
   const [mode, setMode] = useState<'user' | 'admin'>('user');
@@ -53,6 +60,11 @@ export function LoginView({
   const [statusLoading, setStatusLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.photoURL]);
 
   useEffect(() => {
     let active = true;
@@ -85,12 +97,13 @@ export function LoginView({
     pushToast('Signed out', 'Admin session ended.', 'info');
   };
 
-  // If authenticated via server-verified Admin credentials OR authorized Google Admin account, show Admin Panel
-  if (adminSession || isAdmin) {
+  // STRICT SEPARATION: Admin Panel only opens after server-verified Admin username + password login.
+  // Signing in with Google ALWAYS lands on the Customer Account Panel (never Studio Admin).
+  if (adminSession) {
     return (
       <AdminPanel
-        adminSessionUsername={adminSession?.username}
-        onAdminLogout={adminSession ? () => void handleAdminLogout() : undefined}
+        adminSessionUsername={adminSession.username}
+        onAdminLogout={() => void handleAdminLogout()}
       />
     );
   }
@@ -162,31 +175,210 @@ export function LoginView({
   }
 
   const inputCls =
-    'w-full min-h-[44px] px-3.5 rounded-none bg-white border border-[#E6E1D9] text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]';
+    'w-full min-h-[44px] px-3.5 rounded-none bg-white border border-[#E6E1D9] text-base sm:text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]';
+
+  // Dedicated Customer Account Panel when signed in via Google (Admin panel & tab completely hidden)
+  if (user) {
+    const displayName = user.displayName?.trim() || 'Customer';
+    const email = user.email?.trim() || '';
+    const initials = (displayName || email || 'C')
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() || '')
+      .join('') || 'C';
+    const showPhoto = Boolean(user.photoURL) && !avatarFailed;
+
+    const menuItems = [
+      {
+        label: 'My Orders & Tracking',
+        subtitle: 'Track deliveries & view receipts',
+        count: customerOrders.length,
+        icon: Package,
+        iconBg: 'bg-[#1F1D1B]/6 text-[#1F1D1B]',
+        onClick: onNavigateOrders,
+      },
+      {
+        label: 'My Wishlist',
+        subtitle: 'Saved bouquets for later',
+        count: wishlistIds.length,
+        icon: Heart,
+        iconBg: 'bg-[#7A232E]/8 text-[#7A232E]',
+        onClick: onNavigateWishlist,
+      },
+      {
+        label: 'Alerts & Flash Sales',
+        subtitle: 'Order updates & special offers',
+        count: unreadCount,
+        highlightCount: unreadCount > 0,
+        icon: Bell,
+        iconBg: 'bg-[#C79F56]/12 text-[#8F6E30]',
+        onClick: onNavigateAlerts,
+      },
+    ];
+
+    return (
+      <section className="max-w-md mx-auto px-4 sm:px-6 pt-4 pb-8 sm:py-14">
+        {/* Profile Header Card */}
+        <div className="bg-white border border-[#1F1D1B]/10 p-4 sm:p-7 mb-3.5 sm:mb-4">
+          <div className="flex items-center gap-3.5 sm:flex-col sm:text-center sm:gap-3">
+            <div className="shrink-0 relative">
+              {showPhoto ? (
+                <img
+                  src={user.photoURL!}
+                  alt={`${displayName} profile`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover border border-[#E6E1D9] bg-[#F3F1ED]"
+                />
+              ) : (
+                <div
+                  aria-label={`${displayName} avatar`}
+                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-full border border-[#7A232E]/20 bg-[#F3F1ED] text-[#7A232E] font-serif text-2xl sm:text-3xl font-medium flex items-center justify-center select-none"
+                >
+                  {initials}
+                </div>
+              )}
+            </div>
+
+            <div className="min-w-0 flex-1 sm:flex-none">
+              <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-[#105B3D]">
+                Customer Account
+              </p>
+              <h1 className="mt-0.5 font-serif text-[26px] sm:text-[34px] font-medium text-[#1F1D1B] leading-[1.1] truncate sm:whitespace-normal">
+                {displayName}
+              </h1>
+              {email ? (
+                <p className="mt-0.5 text-[12.5px] sm:text-sm text-[#6B655E] truncate">{email}</p>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Quick Summary Strip */}
+          <div className="grid grid-cols-3 divide-x divide-[#1F1D1B]/10 border-t border-[#1F1D1B]/10 mt-4 pt-3.5 sm:mt-5 sm:pt-4">
+            <button
+              type="button"
+              onClick={onNavigateOrders}
+              className="text-center px-1 active:opacity-70 transition-opacity cursor-pointer"
+            >
+              <p className="font-mono text-[15px] sm:text-base font-medium text-[#1F1D1B] tabular-nums leading-none">
+                {customerOrders.length}
+              </p>
+              <p className="mt-1 text-[9.5px] sm:text-[10px] uppercase tracking-[0.12em] text-[#6B655E]">
+                Orders
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={onNavigateWishlist}
+              className="text-center px-1 active:opacity-70 transition-opacity cursor-pointer"
+            >
+              <p className="font-mono text-[15px] sm:text-base font-medium text-[#1F1D1B] tabular-nums leading-none">
+                {wishlistIds.length}
+              </p>
+              <p className="mt-1 text-[9.5px] sm:text-[10px] uppercase tracking-[0.12em] text-[#6B655E]">
+                Wishlist
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={onNavigateAlerts}
+              className="text-center px-1 active:opacity-70 transition-opacity cursor-pointer"
+            >
+              <p
+                className={`font-mono text-[15px] sm:text-base font-medium tabular-nums leading-none ${
+                  unreadCount > 0 ? 'text-[#7A232E]' : 'text-[#1F1D1B]'
+                }`}
+              >
+                {unreadCount}
+              </p>
+              <p className="mt-1 text-[9.5px] sm:text-[10px] uppercase tracking-[0.12em] text-[#6B655E]">
+                Unread
+              </p>
+            </button>
+          </div>
+        </div>
+
+        {/* Navigation Menu Card */}
+        <div className="bg-white border border-[#1F1D1B]/10 divide-y divide-[#1F1D1B]/10">
+          {menuItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.label}
+                type="button"
+                onClick={item.onClick}
+                className="w-full min-h-[60px] sm:min-h-[64px] px-4 sm:px-5 py-3 flex items-center gap-3.5 text-left hover:bg-[#FAF9F7] active:bg-[#F3F1ED] transition-colors cursor-pointer"
+              >
+                <span
+                  className={`w-9 h-9 sm:w-10 sm:h-10 shrink-0 flex items-center justify-center ${item.iconBg}`}
+                >
+                  <Icon className="w-[18px] h-[18px]" strokeWidth={1.6} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] sm:text-[13.5px] font-medium text-[#1F1D1B] leading-snug">
+                    {item.label}
+                  </span>
+                  <span className="block text-[11.5px] text-[#6B655E] leading-snug truncate">
+                    {item.subtitle}
+                  </span>
+                </span>
+                {item.count > 0 ? (
+                  <span
+                    className={`shrink-0 font-mono text-[11px] font-medium tabular-nums px-1.5 py-0.5 ${
+                      item.highlightCount
+                        ? 'bg-[#7A232E] text-[#FAF9F7]'
+                        : 'bg-[#F3F1ED] text-[#3F3A35]'
+                    }`}
+                  >
+                    {item.count}
+                  </span>
+                ) : null}
+                <ChevronRight
+                  className="w-4 h-4 shrink-0 text-[#6B655E]/70"
+                  strokeWidth={1.6}
+                />
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Sign Out Action */}
+        <button
+          type="button"
+          onClick={() => void signOut()}
+          className="mt-3.5 sm:mt-4 w-full min-h-[46px] px-4 rounded-none border border-[#1F1D1B]/15 bg-white text-[11px] font-medium uppercase tracking-[0.14em] text-[#6B655E] hover:border-[#7A232E] hover:text-[#7A232E] active:bg-[#7A232E]/[0.04] transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" strokeWidth={1.7} />
+          <span>Sign Out</span>
+        </button>
+      </section>
+    );
+  }
 
   return (
-    <section className="max-w-md mx-auto px-4 sm:px-6 py-12 sm:py-20">
-      <div className="text-center mb-8">
+    <section className="max-w-md mx-auto px-4 sm:px-6 pt-6 pb-10 sm:py-16">
+      <div className="text-center mb-5 sm:mb-8">
         <img
           src={BRAND_LOGO}
           alt={BRAND_NAME}
-          className="h-24 w-auto aspect-[3/2] object-cover mx-auto mb-4 border border-[#7A232E]/20"
+          className="h-14 sm:h-20 w-auto aspect-[3/2] object-cover mx-auto mb-2.5 sm:mb-4 border border-[#7A232E]/20"
         />
-        <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-[#7A232E]">
+        <p className="text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.18em] text-[#7A232E]">
           {BRAND_NAME}
         </p>
-        <h1 className="mt-1.5 font-serif text-[34px] sm:text-[40px] font-medium text-[#1F1D1B] leading-[1.08]">
+        <h1 className="mt-1 sm:mt-1.5 font-serif text-[28px] sm:text-[38px] font-medium text-[#1F1D1B] leading-[1.08]">
           Account Login
         </h1>
-        <p className="mt-2 text-sm text-[#6B655E]">
+        <p className="mt-1.5 sm:mt-2 text-[13px] sm:text-sm text-[#6B655E] leading-snug max-w-[280px] sm:max-w-sm mx-auto">
           Customers sign in with Google. Admins sign in with username and password.
         </p>
       </div>
 
-      <div className="bg-white border border-[#1F1D1B]/10 p-6 sm:p-8">
+      <div className="bg-white border border-[#1F1D1B]/10 p-5 sm:p-8">
         {/* Underlined Customer / Admin switcher */}
         <div
-          className="grid grid-cols-2 border-b border-[#1F1D1B]/10 mb-7"
+          className="grid grid-cols-2 border-b border-[#1F1D1B]/10 mb-5 sm:mb-7"
           role="tablist"
           aria-label="Choose login type"
         >
@@ -238,76 +430,18 @@ export function LoginView({
         </div>
 
         {mode === 'user' ? (
-          user ? (
-            <div className="space-y-5">
-              <div className="pb-4 border-b border-[#1F1D1B]/10">
-                <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#105B3D]">
-                  Signed in with Google
-                </p>
-                <p className="mt-1.5 font-serif text-2xl font-medium text-[#1F1D1B]">
-                  {user.displayName || 'Customer'}
-                </p>
-                <p className="text-xs text-[#6B655E] mt-0.5">{user.email}</p>
-              </div>
-
-              <div className="space-y-2.5">
-                <button
-                  type="button"
-                  onClick={onNavigateOrders}
-                  className="w-full h-11 px-4 rounded-none bg-[#1F1D1B] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] flex items-center justify-between hover:bg-[#7A232E] transition-colors cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Package className="w-4 h-4" strokeWidth={1.6} />
-                    My Orders &amp; Tracking
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onNavigateAlerts}
-                  className="w-full h-11 px-4 rounded-none border border-[#E6E1D9] bg-white text-[#1F1D1B] text-[11px] font-medium uppercase tracking-[0.12em] flex items-center justify-between hover:border-[#1F1D1B] transition-colors cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <Bell className="w-4 h-4 text-[#C79F56]" strokeWidth={1.6} />
-                    Alerts &amp; Flash Sales
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void signOut()}
-                className="w-full pt-2 text-[11px] font-medium uppercase tracking-[0.12em] text-[#6B655E] hover:text-[#7A232E] underline underline-offset-4 cursor-pointer"
-              >
-                Sign out
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-5 text-center">
-              <User className="w-9 h-9 text-[#B8B1A8] stroke-1 mx-auto" />
+          <div className="space-y-4 sm:space-y-5 text-center">
+              <User className="hidden sm:block w-9 h-9 text-[#B8B1A8] stroke-1 mx-auto" />
               <div>
-                <h2 className="font-serif text-2xl font-medium text-[#1F1D1B]">
+                <h2 className="font-serif text-[22px] sm:text-2xl font-medium text-[#1F1D1B]">
                   Customer Sign In
                 </h2>
-                <p className="mt-1.5 text-sm text-[#6B655E] leading-relaxed">
+                <p className="mt-1 sm:mt-1.5 text-[13px] sm:text-sm text-[#6B655E] leading-relaxed">
                   Use your Google account to place orders, track deliveries, save receipts, and write bouquet reviews.
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => void signIn()}
-                className="w-full h-12 px-5 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[12px] font-medium uppercase tracking-[0.12em] inline-flex items-center justify-center gap-2.5 hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                  <path
-                    fill="currentColor"
-                    d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
-                  />
-                </svg>
-                <span>Continue with Google</span>
-              </button>
+              <GoogleSignInButton onClick={() => void signIn()} />
 
               {authError ? (
                 <div
@@ -336,13 +470,12 @@ export function LoginView({
                 Customer accounts use Google sign-in only for quick, password-free security.
               </p>
             </div>
-          )
         ) : (
-          <form onSubmit={handleAdminSubmit} className="space-y-4">
-            <div className="flex items-start gap-2.5 pb-2">
+          <form onSubmit={handleAdminSubmit} className="space-y-3.5 sm:space-y-4">
+            <div className="flex items-start gap-2.5 pb-1 sm:pb-2">
               <Lock className="w-4 h-4 text-[#7A232E] shrink-0 mt-1" strokeWidth={1.6} />
               <div>
-                <h2 className="font-serif text-2xl font-medium text-[#1F1D1B] leading-tight">
+                <h2 className="font-serif text-[22px] sm:text-2xl font-medium text-[#1F1D1B] leading-tight">
                   {needsSetup ? 'Set Up Admin Login' : 'Admin Sign In'}
                 </h2>
                 <p className="mt-1 text-xs text-[#6B655E] leading-relaxed">
