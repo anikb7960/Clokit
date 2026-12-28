@@ -1,4 +1,4 @@
-import {Bell, Package, ShoppingBag, Store, User} from 'lucide-react';
+import {Heart, Package, ShoppingBag, Store, User} from 'lucide-react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
 import type {ActiveTab} from '../types';
@@ -10,13 +10,14 @@ interface HeaderProps {
 }
 
 export function Header({activeTab, onTabChange, hasSession}: HeaderProps) {
-  const {cartCount, setCartOpen, unreadCount, user} = useStore();
+  const {cartCount, setCartOpen, wishlistIds, user} = useStore();
   const isSignedIn = Boolean(user || hasSession);
+  const wishlistCount = user ? wishlistIds.length : 0;
 
   const navItems: {id: ActiveTab; label: string; badge?: number}[] = [
     {id: 'shop', label: 'Shop'},
     {id: 'orders', label: 'Orders'},
-    {id: 'alerts', label: 'Alerts', badge: unreadCount > 0 ? unreadCount : undefined},
+    {id: 'wishlist', label: 'Wishlist', badge: wishlistCount > 0 ? wishlistCount : undefined},
     {id: 'admin', label: isSignedIn ? 'Account' : 'Login'},
   ];
 
@@ -93,7 +94,7 @@ export function Header({activeTab, onTabChange, hasSession}: HeaderProps) {
           {[
             {id: 'shop' as const, label: 'Shop', icon: Store},
             {id: 'orders' as const, label: 'Orders', icon: Package},
-            {id: 'alerts' as const, label: 'Alerts', icon: Bell, badge: unreadCount},
+            {id: 'wishlist' as const, label: 'Wishlist', icon: Heart, badge: wishlistCount},
             {id: 'admin' as const, label: isSignedIn ? 'Account' : 'Login', icon: User},
           ].map((item) => {
             const Icon = item.icon;
@@ -117,10 +118,10 @@ export function Header({activeTab, onTabChange, hasSession}: HeaderProps) {
                 <span className="mt-1 leading-none whitespace-nowrap">{item.label}</span>
                 {item.badge && item.badge > 0 ? (
                   <>
-                    <span className="sr-only">{item.badge} unread</span>
+                    <span className="sr-only">{item.badge} saved</span>
                     <span
                       aria-hidden="true"
-                      className="absolute top-2 right-[25%] font-mono text-[10px] font-medium text-[#7A232E] tabular-nums"
+                      className="absolute top-2 right-[22%] font-mono text-[10px] font-medium text-[#7A232E] tabular-nums"
                     >
                       {item.badge}
                     </span>

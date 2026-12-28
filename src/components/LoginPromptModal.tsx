@@ -1,4 +1,4 @@
-import {Lock, ShieldCheck, X} from 'lucide-react';
+import {Copy, Lock, ShieldCheck, X} from 'lucide-react';
 import {useEffect} from 'react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
@@ -8,7 +8,15 @@ interface LoginPromptModalProps {
 }
 
 export function LoginPromptModal({onOpenAdminLogin}: LoginPromptModalProps) {
-  const {loginPromptOpen, loginPromptReason, closeLoginPrompt, signIn} = useStore();
+  const {
+    loginPromptOpen,
+    loginPromptReason,
+    closeLoginPrompt,
+    signIn,
+    authError,
+    authErrorCode,
+    pushToast,
+  } = useStore();
 
   useEffect(() => {
     if (!loginPromptOpen) return;
@@ -68,6 +76,29 @@ export function LoginPromptModal({onOpenAdminLogin}: LoginPromptModalProps) {
         </div>
 
         <div className="mt-6 space-y-2.5">
+          {authError ? (
+            <div
+              role="alert"
+              className="text-left bg-[#7A232E]/[0.05] border border-[#7A232E]/25 p-3 space-y-2"
+            >
+              <p className="text-xs text-[#7A232E] leading-relaxed">{authError}</p>
+              {authErrorCode === 'auth/unauthorized-domain' && typeof window !== 'undefined' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const host = window.location.hostname;
+                    void navigator.clipboard?.writeText(host);
+                    pushToast('Domain copied', host, 'success');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] underline underline-offset-4 cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" strokeWidth={1.7} />
+                  <span>Copy {window.location.hostname}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+
           <button
             type="button"
             onClick={() => void signIn()}

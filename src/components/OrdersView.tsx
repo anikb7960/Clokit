@@ -1,4 +1,5 @@
-import {Check, Package, Truck} from 'lucide-react';
+import {Check, Copy, Package, Search, Truck, X} from 'lucide-react';
+import {useEffect, useMemo, useState} from 'react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
 import {formatMoney, formatTimestamp, type OrderStatus} from '../types';
@@ -18,8 +19,29 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
   cancelled: 'Cancelled',
 };
 
-export function OrdersView({onShopClick}: {onShopClick: () => void}) {
-  const {user, authReady, signIn, signOut, customerOrders, cancelOrder} = useStore();
+interface OrdersViewProps {
+  onShopClick: () => void;
+  initialQuery?: string;
+}
+
+export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
+  const {user, authReady, signIn, signOut, customerOrders, cancelOrder, pushToast} = useStore();
+  const [trackingQuery, setTrackingQuery] = useState(initialQuery);
+
+  useEffect(() => {
+    setTrackingQuery(initialQuery);
+  }, [initialQuery]);
+
+  const filteredOrders = useMemo(() => {
+    const q = trackingQuery.trim().toLowerCase();
+    if (!q) return customerOrders;
+    return customerOrders.filter(
+      (order) =>
+        order.orderNumber.toLowerCase().includes(q) ||
+        order.trackingNumber.toLowerCase().includes(q) ||
+        order.items.some((item) => item.name.toLowerCase().includes(q)),
+    );
+  }, [customerOrders, trackingQuery]);
 
   if (!authReady) {
     return (
@@ -76,6 +98,45 @@ export function OrdersView({onShopClick}: {onShopClick: () => void}) {
         </button>
       </div>
 
+      {/* Dedicated Track Order lookup */}
+      {customerOrders.length > 0 ? (
+        <div className="mt-6 bg-white border border-[#1F1D1B]/10 p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <label
+              htmlFor="orders-track-lookup"
+              className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#7A232E] inline-flex items-center gap-1.5"
+            >
+              <Truck className="w-3.5 h-3.5" strokeWidth={1.7} />
+              <span>Track Order by ID or Courier Code</span>
+            </label>
+            {trackingQuery ? (
+              <button
+                type="button"
+                onClick={() => setTrackingQuery('')}
+                className="text-[10px] uppercase tracking-[0.12em] text-[#6B655E] hover:text-[#1F1D1B] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                <span>Clear</span>
+              </button>
+            ) : null}
+          </div>
+          <div className="relative">
+            <Search
+              className="w-3.5 h-3.5 text-[#6B655E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              strokeWidth={1.6}
+            />
+            <input
+              id="orders-track-lookup"
+              type="search"
+              value={trackingQuery}
+              onChange={(e) => setTrackingQuery(e.target.value)}
+              placeholder="Search order ID (e.g. PL-48219), tracking number, or bouquet name..."
+              className="w-full h-11 pl-9 pr-3 rounded-none bg-[#FAF9F7] border border-[#E6E1D9] text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]"
+            />
+          </div>
+        </div>
+      ) : null}
+
       {customerOrders.length === 0 ? (
         <div className="py-20 text-center">
           <p className="font-serif text-3xl font-medium text-[#1F1D1B]">No orders yet</p>
@@ -90,9 +151,25 @@ export function OrdersView({onShopClick}: {onShopClick: () => void}) {
             Explore Bouquets
           </button>
         </div>
+      ) : filteredOrders.length === 0 ? (
+        <div className="mt-6 py-14 text-center border border-[#1F1D1B]/10 bg-[#F3F1ED]/50 px-4">
+          <p className="font-serif text-2xl font-medium text-[#1F1D1B]">
+            No matching order found
+          </p>
+          <p className="mt-1.5 text-sm text-[#6B655E]">
+            Check your Order ID or tracking number and try again.
+          </p>
+          <button
+            type="button"
+            onClick={() => setTrackingQuery('')}
+            className="mt-4 text-[11px] font-medium uppercase tracking-[0.14em] text-[#7A232E] underline underline-offset-4 cursor-pointer"
+          >
+            Show all orders
+          </button>
+        </div>
       ) : (
-        <div className="mt-8 space-y-6">
-          {customerOrders.map((order) => {
+        <div className="mt-6 space-y-6">
+          {filteredOrders.map((order) => {
             const currentIdx = STATUS_STEPS.findIndex((s) => s.id === order.status);
             const isCancelled = order.status === 'cancelled';
             const isDelivered = order.status === 'delivered';
@@ -183,12 +260,25 @@ export function OrdersView({onShopClick}: {onShopClick: () => void}) {
                 ) : null}
 
                 {order.trackingNumber ? (
-                  <div className="flex items-center gap-2 text-xs text-[#1F1D1B] pt-3 border-t border-[#1F1D1B]/10">
-                    <Truck className="w-4 h-4 text-[#7A232E] shrink-0" strokeWidth={1.6} />
-                    <span className="uppercase tracking-[0.08em] text-[10px] text-[#6B655E]">
-                      Tracking:
-                    </span>
-                    <span className="font-mono font-medium">{order.trackingNumber}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#1F1D1B] pt-3 border-t border-[#1F1D1B]/10">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Truck className="w-4 h-4 text-[#7A232E] shrink-0" strokeWidth={1.6} />
+                      <span className="uppercase tracking-[0.08em] text-[10px] text-[#6B655E]">
+                        Tracking:
+                      </span>
+                      <span className="font-mono font-medium truncate">{order.trackingNumber}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(order.trackingNumber);
+                        pushToast('Tracking copied', order.trackingNumber, 'success');
+                      }}
+                      className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] hover:underline underline-offset-4 cursor-pointer shrink-0"
+                    >
+                      <Copy className="w-3 h-3" strokeWidth={1.7} />
+                      <span>Copy</span>
+                    </button>
                   </div>
                 ) : null}
 

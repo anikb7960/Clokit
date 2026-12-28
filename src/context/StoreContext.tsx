@@ -99,6 +99,9 @@ interface StoreContextValue {
   isAdmin: boolean;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
+  authError: string;
+  authErrorCode: string;
+  clearAuthError: () => void;
   loginPromptOpen: boolean;
   loginPromptReason: string;
   openLoginPrompt: (reason?: string, onSuccess?: () => void) => void;
@@ -216,10 +219,19 @@ export function StoreProvider({children}: {children: ReactNode}) {
   const [cartInitialStep, setCartInitialStep] = useState<'bag' | 'checkout'>('bag');
   const [loginPromptOpen, setLoginPromptOpen] = useState(false);
   const [loginPromptReason, setLoginPromptReason] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authErrorCode, setAuthErrorCode] = useState('');
   const pendingActionRef = useRef<(() => void) | null>(null);
   const hydratedUidRef = useRef<string | null>(null);
 
+  const clearAuthError = useCallback(() => {
+    setAuthError('');
+    setAuthErrorCode('');
+  }, []);
+
   const openLoginPrompt = useCallback((reason?: string, onSuccess?: () => void) => {
+    setAuthError('');
+    setAuthErrorCode('');
     setLoginPromptReason(
       reason ||
         'Sign in with your Google account to view your saved data, add bouquets to your bag, and place orders.',
@@ -230,6 +242,8 @@ export function StoreProvider({children}: {children: ReactNode}) {
 
   const closeLoginPrompt = useCallback(() => {
     pendingActionRef.current = null;
+    setAuthError('');
+    setAuthErrorCode('');
     setLoginPromptOpen(false);
   }, []);
 
@@ -650,16 +664,49 @@ export function StoreProvider({children}: {children: ReactNode}) {
   }, [catalogIsPreview, firestoreProducts, reviews]);
 
   const signIn = useCallback(async () => {
+    setAuthError('');
+    setAuthErrorCode('');
     try {
       await signInWithPopup(auth, googleProvider);
       pushToast('Signed in', 'Welcome to Clockit.', 'success');
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Sign-in cancelled.';
-      pushToast('Sign-in failed', msg, 'error');
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as {code?: unknown}).code || '')
+          : '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      let friendly = 'Google sign-in could not be completed. Please try again.';
+
+      if (code === 'auth/unauthorized-domain') {
+        friendly = host
+          ? `This domain (${host}) is not authorized for Google Sign-In yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`
+          : 'This domain is not authorized for Google Sign-In yet. Add your deployed domain in Firebase Console → Authentication → Settings → Authorized domains.';
+      } else if (code === 'auth/popup-blocked') {
+        friendly =
+          'Your browser blocked the Google sign-in popup. Please allow popups for this site and tap Continue with Google again.';
+      } else if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
+        friendly = 'Sign-in window closed before finishing.';
+      } else if (code === 'auth/network-request-failed') {
+        friendly = 'Network error while connecting to Google. Check your connection and retry.';
+      } else if (code === 'auth/operation-not-allowed') {
+        friendly =
+          'Google Sign-In is disabled in Firebase Authentication. Enable Google under Sign-in method in Firebase Console.';
+      } else if (error instanceof Error && error.message) {
+        friendly = error.message;
+      }
+
+      setAuthErrorCode(code);
+      setAuthError(friendly);
+      pushToast('Sign-in failed', friendly, 'error');
     }
   }, [pushToast]);
 
   const signOut = useCallback(async () => {
+    setAuthError('');
+    setAuthErrorCode('');
     await firebaseSignOut(auth);
     pushToast('Signed out', 'You have been signed out safely.', 'info');
   }, [pushToast]);
@@ -1159,6 +1206,9 @@ export function StoreProvider({children}: {children: ReactNode}) {
       isAdmin,
       signIn,
       signOut,
+      authError,
+      authErrorCode,
+      clearAuthError,
       loginPromptOpen,
       loginPromptReason,
       openLoginPrompt,
@@ -1210,6 +1260,9 @@ export function StoreProvider({children}: {children: ReactNode}) {
       isAdmin,
       signIn,
       signOut,
+      authError,
+      authErrorCode,
+      clearAuthError,
       loginPromptOpen,
       loginPromptReason,
       openLoginPrompt,

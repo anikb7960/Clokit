@@ -10,6 +10,8 @@ import {LoginView, type AdminSessionState} from './components/LoginView';
 import {OrdersView} from './components/OrdersView';
 import {ProductCard} from './components/ProductCard';
 import {ProductDetailPage} from './components/ProductDetailPage';
+import {TrackOrderBanner} from './components/TrackOrderBanner';
+import {WishlistView} from './components/WishlistView';
 import {StoreProvider, useStore} from './context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME, STUDIO_IMAGES} from './data/catalog';
 import {useOnlineStatus, usePWAInstall} from './hooks/usePWAInstall';
@@ -47,6 +49,7 @@ function StoreShell() {
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [adminSession, setAdminSession] = useState<AdminSessionState | null>(null);
+  const [orderTrackQuery, setOrderTrackQuery] = useState('');
 
   const selectedProduct = useMemo(
     () => (selectedProductId ? products.find((p) => p.id === selectedProductId) || null : null),
@@ -57,8 +60,15 @@ function StoreShell() {
     setSelectedProductId(product ? product.id : null);
   };
   const handleTabChange = (tab: ActiveTab) => {
+    if (tab !== 'orders') setOrderTrackQuery('');
     setActiveTab(tab);
     setSelectedProductId(null);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  };
+  const handleTrackOrder = (query: string) => {
+    setOrderTrackQuery(query);
+    setSelectedProductId(null);
+    setActiveTab('orders');
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
 
@@ -514,10 +524,21 @@ function StoreShell() {
 
             {/* Frequently Asked Questions Accordion */}
             <FaqAccordion />
+
+            {/* Dedicated Track Order Section */}
+            <TrackOrderBanner onTrackOrder={handleTrackOrder} />
           </>
           )
         ) : activeTab === 'orders' ? (
-          <OrdersView onShopClick={() => handleTabChange('shop')} />
+          <OrdersView
+            onShopClick={() => handleTabChange('shop')}
+            initialQuery={orderTrackQuery}
+          />
+        ) : activeTab === 'wishlist' ? (
+          <WishlistView
+            onSelectProduct={setSelectedProduct}
+            onShopClick={() => handleTabChange('shop')}
+          />
         ) : activeTab === 'alerts' ? (
           <AlertsView onGoOrders={() => handleTabChange('orders')} />
         ) : (
@@ -556,6 +577,13 @@ function StoreShell() {
               className="hover:text-[#1F1D1B] cursor-pointer"
             >
               Shop
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange('wishlist')}
+              className="hover:text-[#1F1D1B] cursor-pointer"
+            >
+              Wishlist
             </button>
             <button
               type="button"

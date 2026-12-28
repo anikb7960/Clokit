@@ -152,7 +152,7 @@ export interface UserProfile {
   updatedAt?: unknown;
 }
 
-export type ActiveTab = 'shop' | 'orders' | 'alerts' | 'admin';
+export type ActiveTab = 'shop' | 'orders' | 'wishlist' | 'alerts' | 'admin';
 
 export function formatMoney(amount: number): string {
   return new Intl.NumberFormat('en-IN', {

@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   Bell,
+  Copy,
   Eye,
   EyeOff,
   Lock,
@@ -31,7 +32,17 @@ export function LoginView({
   onNavigateOrders,
   onNavigateAlerts,
 }: LoginViewProps) {
-  const {user, authReady, isAdmin, signIn, signOut, pushToast} = useStore();
+  const {
+    user,
+    authReady,
+    isAdmin,
+    signIn,
+    signOut,
+    authError,
+    authErrorCode,
+    clearAuthError,
+    pushToast,
+  } = useStore();
 
   const [mode, setMode] = useState<'user' | 'admin'>('user');
   const [username, setUsername] = useState('');
@@ -186,6 +197,7 @@ export function LoginView({
             onClick={() => {
               setMode('user');
               setError('');
+              clearAuthError();
             }}
             className={`relative pb-3 text-[11px] font-medium uppercase tracking-[0.14em] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
               mode === 'user' ? 'text-[#1F1D1B]' : 'text-[#6B655E] hover:text-[#1F1D1B]'
@@ -208,6 +220,7 @@ export function LoginView({
             onClick={() => {
               setMode('admin');
               setError('');
+              clearAuthError();
             }}
             className={`relative pb-3 text-[11px] font-medium uppercase tracking-[0.14em] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
               mode === 'admin' ? 'text-[#1F1D1B]' : 'text-[#6B655E] hover:text-[#1F1D1B]'
@@ -295,6 +308,29 @@ export function LoginView({
                 </svg>
                 <span>Continue with Google</span>
               </button>
+
+              {authError ? (
+                <div
+                  role="alert"
+                  className="text-left bg-[#7A232E]/[0.05] border border-[#7A232E]/25 p-3.5 space-y-2"
+                >
+                  <p className="text-xs text-[#7A232E] leading-relaxed">{authError}</p>
+                  {authErrorCode === 'auth/unauthorized-domain' && typeof window !== 'undefined' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const host = window.location.hostname;
+                        void navigator.clipboard?.writeText(host);
+                        pushToast('Domain copied', host, 'success');
+                      }}
+                      className="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] underline underline-offset-4 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" strokeWidth={1.7} />
+                      <span>Copy {window.location.hostname}</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
 
               <p className="text-[11px] text-[#6B655E]">
                 Customer accounts use Google sign-in only for quick, password-free security.
