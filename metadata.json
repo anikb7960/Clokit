@@ -1,0 +1,6 @@
+{
+  "name": "Petal & Loom",
+  "description": "Mobile-first online storefront for handcrafted artificial flower bouquets with secure checkout, customer reviews, order tracking, flash sale notifications, and an admin management panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

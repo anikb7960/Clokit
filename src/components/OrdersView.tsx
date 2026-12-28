@@ -1,0 +1,243 @@
+import {Check, Package, Truck} from 'lucide-react';
+import {useStore} from '../context/StoreContext';
+import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
+import {formatMoney, formatTimestamp, type OrderStatus} from '../types';
+
+const STATUS_STEPS: {id: Exclude<OrderStatus, 'cancelled'>; label: string}[] = [
+  {id: 'confirmed', label: 'Confirmed'},
+  {id: 'crafting', label: 'Crafting'},
+  {id: 'shipped', label: 'Shipped'},
+  {id: 'delivered', label: 'Delivered'},
+];
+
+const STATUS_LABEL: Record<OrderStatus, string> = {
+  confirmed: 'Confirmed',
+  crafting: 'Handcrafting',
+  shipped: 'Shipped',
+  delivered: 'Delivered',
+  cancelled: 'Cancelled',
+};
+
+export function OrdersView({onShopClick}: {onShopClick: () => void}) {
+  const {user, authReady, signIn, signOut, customerOrders, cancelOrder} = useStore();
+
+  if (!authReady) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-16 text-center text-sm text-[#6B655E]">
+        Loading your orders...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <section className="max-w-lg mx-auto px-4 sm:px-6 py-24 text-center">
+        <img
+          src={BRAND_LOGO}
+          alt={BRAND_NAME}
+          className="h-20 w-auto aspect-[3/2] object-cover mx-auto mb-5 border border-[#7A232E]/20"
+        />
+        <Package className="w-6 h-6 text-[#7A232E] stroke-[1.5] mx-auto mb-2" />
+        <h1 className="font-serif text-4xl font-medium text-[#1F1D1B]">
+          Track Your Orders
+        </h1>
+        <p className="mt-2.5 text-sm text-[#6B655E] leading-relaxed">
+          Sign in with Google to view live progress from studio crafting to doorstep delivery.
+        </p>
+        <button
+          type="button"
+          onClick={() => void signIn()}
+          className="mt-7 min-h-[46px] px-7 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
+        >
+          Sign in with Google
+        </button>
+      </section>
+    );
+  }
+
+  return (
+    <section className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-10 py-10 sm:py-14">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-6 border-b border-[#1F1D1B]/10">
+        <div>
+          <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-[#6B655E]">
+            Account History
+          </p>
+          <h1 className="mt-1 font-serif text-3xl sm:text-4xl font-medium text-[#1F1D1B]">
+            Your Orders
+          </h1>
+          <p className="mt-1 text-sm text-[#6B655E]">{user.email}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void signOut()}
+          className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#6B655E] hover:text-[#1F1D1B] underline underline-offset-4 cursor-pointer"
+        >
+          Sign out
+        </button>
+      </div>
+
+      {customerOrders.length === 0 ? (
+        <div className="py-20 text-center">
+          <p className="font-serif text-3xl font-medium text-[#1F1D1B]">No orders yet</p>
+          <p className="mt-1.5 text-sm text-[#6B655E]">
+            Once you place an order, every crafting and shipping step appears here.
+          </p>
+          <button
+            type="button"
+            onClick={onShopClick}
+            className="mt-6 min-h-[44px] px-6 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] cursor-pointer"
+          >
+            Explore Bouquets
+          </button>
+        </div>
+      ) : (
+        <div className="mt-8 space-y-6">
+          {customerOrders.map((order) => {
+            const currentIdx = STATUS_STEPS.findIndex((s) => s.id === order.status);
+            const isCancelled = order.status === 'cancelled';
+            const isDelivered = order.status === 'delivered';
+
+            return (
+              <article
+                key={order.id}
+                className="bg-white border border-[#1F1D1B]/10 rounded-none p-5 sm:p-6 space-y-5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#6B655E]">
+                      <span className="font-mono font-medium text-[#1F1D1B] tabular-nums">
+                        {order.orderNumber}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatTimestamp(order.createdAt)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={`uppercase tracking-[0.08em] text-[11px] font-medium ${
+                          isCancelled
+                            ? 'text-[#7A232E]'
+                            : isDelivered
+                              ? 'text-[#105B3D]'
+                              : 'text-[#7A232E]'
+                        }`}
+                      >
+                        {STATUS_LABEL[order.status]}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#6B655E] capitalize">
+                      {order.paymentMethod === 'cod' ? 'Cash on Delivery' : order.paymentMethod}{' '}
+                      ·{' '}
+                      {order.paymentStatus === 'paid_test'
+                        ? 'Test Mode Paid'
+                        : order.paymentStatus === 'cod_pending'
+                          ? 'Pay on Delivery'
+                          : order.paymentStatus}
+                    </p>
+                  </div>
+
+                  <span className="font-mono text-lg font-medium text-[#1F1D1B] tabular-nums">
+                    {formatMoney(order.total)}
+                  </span>
+                </div>
+
+                {!isCancelled ? (
+                  <ol className="grid grid-cols-4 gap-2 pt-2">
+                    {STATUS_STEPS.map((step, idx) => {
+                      const done = idx <= currentIdx;
+                      return (
+                        <li key={step.id} className="flex flex-col items-start gap-2">
+                          <div className="w-full flex items-center gap-1.5 sm:gap-2">
+                            <span
+                              className={`w-6 h-6 rounded-none flex items-center justify-center shrink-0 border font-mono text-[11px] ${
+                                done
+                                  ? isDelivered
+                                    ? 'bg-[#105B3D] border-[#105B3D] text-[#FAF9F7]'
+                                    : 'bg-[#7A232E] border-[#7A232E] text-[#FAF9F7]'
+                                  : 'bg-[#FAF9F7] border-[#B8B1A8] text-[#6B655E]'
+                              }`}
+                            >
+                              {done ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                            </span>
+                            {idx < STATUS_STEPS.length - 1 ? (
+                              <div
+                                className={`h-[2px] flex-1 ${
+                                  idx < currentIdx
+                                    ? isDelivered
+                                      ? 'bg-[#105B3D]'
+                                      : 'bg-[#7A232E]'
+                                    : 'bg-[#E6E1D9]'
+                                }`}
+                              />
+                            ) : null}
+                          </div>
+                          <span
+                            className={`text-[10px] uppercase tracking-[0.08em] font-medium leading-tight ${
+                              done ? 'text-[#1F1D1B]' : 'text-[#6B655E]'
+                            }`}
+                          >
+                            {step.label}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                ) : null}
+
+                {order.trackingNumber ? (
+                  <div className="flex items-center gap-2 text-xs text-[#1F1D1B] pt-3 border-t border-[#1F1D1B]/10">
+                    <Truck className="w-4 h-4 text-[#7A232E] shrink-0" strokeWidth={1.6} />
+                    <span className="uppercase tracking-[0.08em] text-[10px] text-[#6B655E]">
+                      Tracking:
+                    </span>
+                    <span className="font-mono font-medium">{order.trackingNumber}</span>
+                  </div>
+                ) : null}
+
+                <ul className="divide-y divide-[#1F1D1B]/10 border-t border-[#1F1D1B]/10">
+                  {order.items.map((item, idx) => (
+                    <li key={`${item.productId}-${idx}`} className="py-3.5 flex items-center gap-3.5">
+                      <img
+                        src={item.imageUrl}
+                        alt={item.name}
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-14 object-cover bg-[#F3F1ED] border border-[#1F1D1B]/10 shrink-0"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="font-serif text-[17px] font-medium text-[#1F1D1B] truncate">
+                          {item.name}
+                        </p>
+                        <p className="font-mono text-xs text-[#6B655E] tabular-nums">
+                          Qty {item.quantity} · {formatMoney(item.unitPrice)} each
+                        </p>
+                      </div>
+                      <span className="font-mono text-sm font-medium text-[#1F1D1B] tabular-nums">
+                        {formatMoney(item.unitPrice * item.quantity)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                {order.giftCardNote ? (
+                  <p className="text-xs text-[#6B655E]">
+                    Card note: <span className="text-[#1F1D1B]">“{order.giftCardNote}”</span>
+                  </p>
+                ) : null}
+
+                {order.status === 'confirmed' ? (
+                  <div className="pt-1 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => void cancelOrder(order.id)}
+                      className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#7A232E] hover:underline underline-offset-4 cursor-pointer"
+                    >
+                      Cancel order
+                    </button>
+                  </div>
+                ) : null}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}

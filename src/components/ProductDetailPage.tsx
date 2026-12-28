@@ -1,0 +1,499 @@
+import {
+  ArrowLeft,
+  CreditCard,
+  Flower2,
+  Heart,
+  Minus,
+  Plus,
+  ShoppingBag,
+  Star,
+  Trash2,
+} from 'lucide-react';
+import {useEffect, useState, type FormEvent} from 'react';
+import {useStore} from '../context/StoreContext';
+import {GiftCardPreview} from './GiftCardPreview';
+import {
+  formatMoney,
+  formatTimestamp,
+  getEffectivePrice,
+  LIMITS,
+  type Product,
+} from '../types';
+
+interface ProductDetailPageProps {
+  product: Product;
+  onBack: () => void;
+}
+
+export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
+  const {
+    user,
+    isAdmin,
+    signIn,
+    reviews,
+    addToCart,
+    setCartOpen,
+    openCheckout,
+    submitReview,
+    deleteReview,
+    catalogIsPreview,
+    wishlistIds,
+    toggleWishlist,
+  } = useStore();
+
+  const [quantity, setQuantity] = useState(1);
+  const [giftNote, setGiftNote] = useState('');
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState('');
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setQuantity(1);
+    setGiftNote('');
+    setRating(5);
+    setComment('');
+    setReviewError('');
+    setImgError(false);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  }, [product.id]);
+
+  const isWishlisted = wishlistIds.includes(product.id);
+  const productReviews = reviews.filter((r) => r.productId === product.id);
+  const effectivePrice = getEffectivePrice(product);
+  const hasDiscount = effectivePrice < product.price;
+  const outOfStock = product.stock <= 0;
+  const skuLabel = product.id.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 14);
+  const freeShipping = effectivePrice * quantity >= 999;
+
+  const metaItems: Array<{label: string; className?: string; hideOnMobile?: boolean}> = [
+    {label: 'Handmade'},
+    {label: product.category},
+    ...(hasDiscount
+      ? [{label: 'Flash Sale', className: 'text-[#7A232E] font-medium'}]
+      : product.tag
+        ? [{label: product.tag}]
+        : []),
+    ...(skuLabel
+      ? [{label: skuLabel, className: 'font-mono', hideOnMobile: true}]
+      : []),
+  ];
+
+  const handleBuyNow = () => {
+    addToCart(product, quantity, giftNote);
+    openCheckout();
+  };
+
+  const handleAddToBag = () => {
+    addToCart(product, quantity, giftNote);
+    setCartOpen(true);
+  };
+
+  const handleReviewSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setReviewError('');
+    setSubmitting(true);
+    try {
+      await submitReview(product, rating, comment);
+      setComment('');
+      setRating(5);
+    } catch (err) {
+      setReviewError(err instanceof Error ? err.message : 'Unable to save review.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <article className="bg-[#FAF9F7] max-w-6xl mx-auto">
+      {/* Desktop back navigation row (mobile uses floating buttons on the photo) */}
+      <div className="hidden lg:flex px-10 py-3 items-center justify-between border-b border-[#1F1D1B]/10">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.14em] text-[#6B655E] hover:text-[#1F1D1B] transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.7} />
+          <span>Back to Shop</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => toggleWishlist(product.id)}
+          aria-label={isWishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
+          aria-pressed={isWishlisted}
+          className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.12em] text-[#1F1D1B] hover:text-[#7A232E] transition-colors cursor-pointer"
+        >
+          <Heart
+            className={`w-4 h-4 ${
+              isWishlisted ? 'fill-[#7A232E] text-[#7A232E]' : 'text-[#1F1D1B]'
+            }`}
+            strokeWidth={1.6}
+          />
+          <span>{isWishlisted ? 'Saved' : 'Save'}</span>
+        </button>
+      </div>
+
+      {/* Main layout: compact edge-to-edge photo on mobile, sticky 2-column gallery on desktop */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 lg:gap-12 lg:px-10 lg:py-10">
+        {/* Product Photo */}
+        <div className="lg:col-span-6">
+          <div className="relative aspect-square max-h-[340px] sm:aspect-[4/3] sm:max-h-[420px] lg:aspect-[4/5] lg:max-h-none w-full bg-[#F3F1ED] overflow-hidden lg:sticky lg:top-24 border-b lg:border border-[#1F1D1B]/10">
+            {!imgError ? (
+              <img
+                src={product.imageUrl}
+                alt={product.name}
+                referrerPolicy="no-referrer"
+                onError={() => setImgError(true)}
+                className="w-full h-full object-cover object-center"
+              />
+            ) : (
+              <div className="w-full h-full flex flex-col items-center justify-center p-8 text-[#6B655E]">
+                <Flower2 className="w-12 h-12 stroke-1 mb-2" />
+                <span>{product.name}</span>
+              </div>
+            )}
+
+            {/* Floating white back arrow on mobile photo corner */}
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back to shop"
+              className="lg:hidden absolute top-3 left-3 w-9 h-9 flex items-center justify-center bg-white/95 border border-[#1F1D1B]/10 text-[#1F1D1B] active:scale-95 transition-transform cursor-pointer"
+            >
+              <ArrowLeft className="w-[18px] h-[18px]" strokeWidth={1.6} />
+            </button>
+
+            {/* Floating white heart on mobile photo corner */}
+            <button
+              type="button"
+              onClick={() => toggleWishlist(product.id)}
+              aria-label={isWishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
+              aria-pressed={isWishlisted}
+              className="lg:hidden absolute top-3 right-3 w-9 h-9 flex items-center justify-center bg-white/95 border border-[#1F1D1B]/10 text-[#1F1D1B] active:scale-95 transition-transform cursor-pointer"
+            >
+              <Heart
+                className={`w-[18px] h-[18px] ${
+                  isWishlisted ? 'fill-[#7A232E] text-[#7A232E]' : 'text-[#1F1D1B]'
+                }`}
+                strokeWidth={1.6}
+              />
+            </button>
+          </div>
+        </div>
+
+        {/* Product Details Column */}
+        <div className="lg:col-span-6 px-4 sm:px-6 lg:px-0 pt-3.5 pb-8 lg:pt-0 lg:pb-12 space-y-3.5 lg:space-y-5">
+          {/* Metadata breadcrumb line (separator rendered before items so no trailing dot ever wraps) */}
+          <p className="text-[11px] sm:text-xs text-[#6B655E] flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-snug">
+            {metaItems.map((item, idx) => (
+              <span
+                key={`${item.label}-${idx}`}
+                className={`${item.hideOnMobile ? 'hidden sm:inline-flex' : 'inline-flex'} items-center gap-1.5`}
+              >
+                {idx > 0 ? <span aria-hidden="true">·</span> : null}
+                <span className={item.className}>{item.label}</span>
+              </span>
+            ))}
+          </p>
+
+          {/* Title + Right-aligned monospace price */}
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="font-serif text-[26px] sm:text-[34px] lg:text-[38px] font-medium text-[#1F1D1B] leading-[1.08] tracking-[-0.015em]">
+              {product.name}
+            </h1>
+            <div className="text-right shrink-0 font-mono tabular-nums pt-0.5">
+              <span className="block text-[19px] sm:text-[22px] lg:text-[24px] font-medium text-[#1F1D1B]">
+                {formatMoney(effectivePrice)}
+              </span>
+              {hasDiscount ? (
+                <span className="block text-[11px] sm:text-xs text-[#6B655E] line-through mt-0.5">
+                  {formatMoney(product.price)}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {/* Short highlight tagline */}
+          {product.materials || product.dimensions ? (
+            <p className="text-[12.5px] sm:text-[14px] text-[#6B655E] leading-snug -mt-1.5 lg:-mt-2 line-clamp-2 sm:line-clamp-none">
+              {[product.materials, product.dimensions].filter(Boolean).join(' · ')}
+            </p>
+          ) : null}
+
+          {/* Ready-to-ship & Shipping line */}
+          <div className="flex items-center justify-between gap-3 text-[11.5px] sm:text-[12px] pt-0.5">
+            <span className={outOfStock ? 'text-[#7A232E] font-medium' : 'text-[#1F1D1B]'}>
+              {outOfStock ? 'Currently sold out' : `${product.stock} ready to ship`}
+            </span>
+            <span className="text-[#6B655E] text-right">
+              {freeShipping ? 'Free pan-India shipping' : 'Free shipping over ₹999'}
+            </span>
+          </div>
+
+          {/* Side-by-side Primary Action Buttons */}
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-0.5">
+            <button
+              type="button"
+              disabled={outOfStock}
+              onClick={handleBuyNow}
+              className="h-11 lg:h-12 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[13px] font-medium inline-flex items-center justify-center gap-2 hover:bg-[#5E1A23] active:scale-[0.98] disabled:bg-[#E6E1D9] disabled:text-[#6B655E] disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <CreditCard className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+              <span>{outOfStock ? 'Sold Out' : 'Buy Now'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={outOfStock}
+              onClick={handleAddToBag}
+              className="h-11 lg:h-12 rounded-none bg-[#1F1D1B] text-[#FAF9F7] text-[13px] font-medium inline-flex items-center justify-center gap-2 hover:bg-[#3F3A35] active:scale-[0.98] disabled:bg-[#E6E1D9] disabled:text-[#6B655E] disabled:cursor-not-allowed transition-colors cursor-pointer"
+            >
+              <ShoppingBag className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+              <span>Add to Bag</span>
+            </button>
+          </div>
+
+          {/* Hairline divider + Full Admin Description */}
+          <div className="pt-4 lg:pt-5 border-t border-[#1F1D1B]/10 space-y-4">
+            <p className="text-[14px] sm:text-[15px] text-[#3F3A35] leading-[1.65] lg:leading-[1.7] whitespace-pre-line">
+              {product.description}
+            </p>
+
+            {/* Quantity Selector */}
+            <div className="pt-2 flex items-center justify-between gap-4">
+              <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E]">
+                Quantity
+              </span>
+              <div className="flex items-center justify-between border border-[#E6E1D9] bg-white h-10 w-32">
+                <button
+                  type="button"
+                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+                  aria-label="Decrease quantity"
+                  className="w-10 h-full flex items-center justify-center text-[#1F1D1B] hover:bg-[#F3F1ED] cursor-pointer"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span className="font-mono text-sm font-medium tabular-nums">{quantity}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setQuantity((q) => Math.min(Math.max(1, product.stock), q + 1))
+                  }
+                  aria-label="Increase quantity"
+                  className="w-10 h-full flex items-center justify-center text-[#1F1D1B] hover:bg-[#F3F1ED] cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Interactive Handwritten Gift Message Card Preview */}
+            <GiftCardPreview
+              key={product.id}
+              value={giftNote}
+              onChange={setGiftNote}
+              productImageUrl={product.imageUrl}
+              productName={product.name}
+            />
+          </div>
+
+          {/* Complete Listing Details pushed by Admin */}
+          <section className="pt-5 lg:pt-6 border-t border-[#1F1D1B]/10">
+            <h2 className="font-serif text-[22px] lg:text-2xl font-medium text-[#1F1D1B] mb-3 lg:mb-4">
+              Product Details
+            </h2>
+            <dl className="divide-y divide-[#1F1D1B]/10 border-y border-[#1F1D1B]/10 text-[13px] lg:text-sm">
+              <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                <dt className="text-[#6B655E] shrink-0">Category</dt>
+                <dd className="text-[#1F1D1B] font-medium text-right">{product.category}</dd>
+              </div>
+              <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                <dt className="text-[#6B655E] shrink-0">Listing Code</dt>
+                <dd className="font-mono text-xs text-[#1F1D1B] text-right pt-0.5">{skuLabel}</dd>
+              </div>
+              {product.tag ? (
+                <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                  <dt className="text-[#6B655E] shrink-0">Edition / Label</dt>
+                  <dd className="text-[#1F1D1B] text-right">{product.tag}</dd>
+                </div>
+              ) : null}
+              {product.materials ? (
+                <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                  <dt className="text-[#6B655E] shrink-0">Materials</dt>
+                  <dd className="text-[#1F1D1B] text-right max-w-[65%]">{product.materials}</dd>
+                </div>
+              ) : null}
+              {product.dimensions ? (
+                <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                  <dt className="text-[#6B655E] shrink-0">Size / Dimensions</dt>
+                  <dd className="text-[#1F1D1B] text-right">{product.dimensions}</dd>
+                </div>
+              ) : null}
+              <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                <dt className="text-[#6B655E] shrink-0">Regular Price</dt>
+                <dd className="font-mono text-[#1F1D1B] text-right tabular-nums">
+                  {formatMoney(product.price)}
+                </dd>
+              </div>
+              {hasDiscount ? (
+                <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                  <dt className="text-[#6B655E] shrink-0">Flash Sale Price</dt>
+                  <dd className="font-mono font-medium text-[#7A232E] text-right tabular-nums">
+                    {formatMoney(effectivePrice)}
+                  </dd>
+                </div>
+              ) : null}
+              <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                <dt className="text-[#6B655E] shrink-0">Stock Available</dt>
+                <dd className="font-mono text-[#1F1D1B] text-right tabular-nums">
+                  {outOfStock ? 'Out of stock' : `${product.stock} ready to ship`}
+                </dd>
+              </div>
+              <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                <dt className="text-[#6B655E] shrink-0">Payments</dt>
+                <dd className="text-[#1F1D1B] text-right">UPI, Razorpay, Cards, PayPal, COD</dd>
+              </div>
+              {product.reviewCount > 0 ? (
+                <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                  <dt className="text-[#6B655E] shrink-0">Customer Rating</dt>
+                  <dd className="inline-flex items-center gap-1 font-mono text-[#1F1D1B]">
+                    <Star className="w-3.5 h-3.5 fill-[#C79F56] text-[#C79F56]" />
+                    {product.ratingAvg.toFixed(1)} ({product.reviewCount})
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          </section>
+
+          {/* Customer Reviews */}
+          <section className="pt-6 border-t border-[#1F1D1B]/10">
+            <div className="flex items-baseline justify-between">
+              <h2 className="font-serif text-2xl font-medium text-[#1F1D1B]">
+                Customer Notes ({productReviews.length})
+              </h2>
+              {product.reviewCount > 0 ? (
+                <span className="font-mono text-xs text-[#6B655E] tabular-nums">
+                  {product.ratingAvg.toFixed(1)} avg
+                </span>
+              ) : null}
+            </div>
+
+            {productReviews.length === 0 ? (
+              <p className="mt-3 text-sm text-[#6B655E]">
+                No reviews yet. Be the first customer to share a note on this bouquet.
+              </p>
+            ) : (
+              <ul className="mt-4 divide-y divide-[#1F1D1B]/10">
+                {productReviews.map((r) => (
+                  <li key={r.id} className="py-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs text-[#6B655E]">
+                        <span className="font-medium text-[#1F1D1B]">{r.authorName}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatTimestamp(r.createdAt)}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-0.5 text-[#C79F56]">
+                          {Array.from({length: 5}).map((_, i) => (
+                            <Star
+                              key={i}
+                              className={`w-3.5 h-3.5 ${
+                                i < r.rating ? 'fill-[#C79F56]' : 'text-[#E6E1D9]'
+                              }`}
+                            />
+                          ))}
+                        </span>
+                        {isAdmin || (user && user.uid === r.userId) ? (
+                          <button
+                            type="button"
+                            onClick={() => void deleteReview(r.id)}
+                            aria-label="Delete review"
+                            className="p-1 text-[#6B655E] hover:text-[#7A232E] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <p className="mt-1.5 text-sm text-[#3F3A35] leading-relaxed">{r.comment}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="mt-5 pt-4 border-t border-[#1F1D1B]/10">
+              {!user ? (
+                <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <span className="text-xs text-[#6B655E]">
+                    Sign in to leave a verified customer review.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void signIn()}
+                    className="min-h-[38px] px-4 rounded-none border border-[#7A232E] text-[#7A232E] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#7A232E] hover:text-[#FAF9F7] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleReviewSubmit} className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-medium uppercase tracking-[0.1em] text-[#1F1D1B]">
+                      Leave a review
+                    </span>
+                    <div
+                      className="flex items-center gap-0.5"
+                      role="radiogroup"
+                      aria-label="Rating"
+                    >
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          onClick={() => setRating(star)}
+                          aria-label={`${star} star${star > 1 ? 's' : ''}`}
+                          className="p-1.5 cursor-pointer"
+                        >
+                          <Star
+                            className={`w-4 h-4 ${
+                              star <= rating
+                                ? 'fill-[#C79F56] text-[#C79F56]'
+                                : 'text-[#B8B1A8]'
+                            }`}
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    rows={3}
+                    maxLength={LIMITS.REVIEW_MAX}
+                    required
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    placeholder="Share how the bouquet looked and arrived..."
+                    className="w-full p-3.5 rounded-none bg-white border border-[#E6E1D9] text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]"
+                  />
+                  {catalogIsPreview ? (
+                    <p className="text-xs text-[#7A232E]">
+                      Publish the starter catalog from Admin before saving live reviews.
+                    </p>
+                  ) : null}
+                  {reviewError ? <p className="text-xs text-[#7A232E]">{reviewError}</p> : null}
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="min-h-[42px] px-5 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#5E1A23] disabled:opacity-60 transition-colors cursor-pointer"
+                  >
+                    {submitting ? 'Posting...' : 'Post Review'}
+                  </button>
+                </form>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    </article>
+  );
+}

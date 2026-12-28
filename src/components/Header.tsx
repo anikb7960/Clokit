@@ -1,0 +1,136 @@
+import {Bell, Package, ShoppingBag, Store, User} from 'lucide-react';
+import {useStore} from '../context/StoreContext';
+import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
+import type {ActiveTab} from '../types';
+
+interface HeaderProps {
+  activeTab: ActiveTab;
+  onTabChange: (tab: ActiveTab) => void;
+  hasSession?: boolean;
+}
+
+export function Header({activeTab, onTabChange, hasSession}: HeaderProps) {
+  const {cartCount, setCartOpen, unreadCount, user} = useStore();
+  const isSignedIn = Boolean(user || hasSession);
+
+  const navItems: {id: ActiveTab; label: string; badge?: number}[] = [
+    {id: 'shop', label: 'Shop'},
+    {id: 'orders', label: 'Orders'},
+    {id: 'alerts', label: 'Alerts', badge: unreadCount > 0 ? unreadCount : undefined},
+    {id: 'admin', label: isSignedIn ? 'Account' : 'Login'},
+  ];
+
+  return (
+    <>
+      {/* Strict 3-zone heritage boutique top navigation bar */}
+      <header className="sticky top-0 z-30 h-16 bg-[#FAF9F7]/95 backdrop-blur-md border-b border-[#1F1D1B]/10">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-6">
+          {/* Zone 1: Uploaded Clockit brand logo */}
+          <button
+            type="button"
+            onClick={() => onTabChange('shop')}
+            className="flex items-center gap-2.5 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7A232E]"
+            aria-label={`${BRAND_NAME} home`}
+          >
+            <img
+              src={BRAND_LOGO}
+              alt={BRAND_NAME}
+              className="h-10 sm:h-11 w-auto aspect-[3/2] object-cover object-center border border-[#7A232E]/20"
+            />
+            <span className="font-serif text-[22px] sm:text-[25px] font-medium tracking-[-0.02em] text-[#7A232E] whitespace-nowrap">
+              {BRAND_NAME}
+            </span>
+          </button>
+
+          {/* Zone 2: Desktop single-line uppercase navigation links */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-9 text-[11px] font-medium uppercase tracking-[0.14em] text-[#6B655E]"
+          >
+            {navItems.map((item) => {
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onTabChange(item.id)}
+                  className={`relative py-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:text-[#1F1D1B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7A232E] ${
+                    isActive
+                      ? 'text-[#1F1D1B] underline underline-offset-[10px] decoration-[#7A232E] decoration-[1.5px]'
+                      : ''
+                  }`}
+                >
+                  {item.label}
+                  {item.badge ? (
+                    <span className="ml-1.5 font-mono text-[10px] font-medium text-[#7A232E] tabular-nums">
+                      ({item.badge})
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Zone 3: Sharp primary bag button */}
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            className="min-h-[40px] px-4 py-2 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] flex items-center gap-2 hover:bg-[#5E1A23] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7A232E] focus-visible:ring-offset-2 focus-visible:ring-offset-[#FAF9F7]"
+            aria-label={`Open shopping bag with ${cartCount} items`}
+          >
+            <ShoppingBag className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+            <span className="font-mono tabular-nums tracking-normal">Bag ({cartCount})</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Mobile bottom thumb-zone tab bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#FAF9F7]/95 backdrop-blur-md border-t border-[#1F1D1B]/10 pb-safe"
+      >
+        <div className="grid grid-cols-4 h-[58px]">
+          {[
+            {id: 'shop' as const, label: 'Shop', icon: Store},
+            {id: 'orders' as const, label: 'Orders', icon: Package},
+            {id: 'alerts' as const, label: 'Alerts', icon: Bell, badge: unreadCount},
+            {id: 'admin' as const, label: isSignedIn ? 'Account' : 'Login', icon: User},
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onTabChange(item.id)}
+                className={`relative flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium uppercase tracking-[0.08em] transition-colors active:scale-[0.96] cursor-pointer ${
+                  active ? 'text-[#7A232E]' : 'text-[#6B655E]'
+                }`}
+              >
+                {active ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 w-9 h-[2px] bg-[#7A232E]"
+                  />
+                ) : null}
+                <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2 : 1.5} />
+                <span className="mt-1 leading-none whitespace-nowrap">{item.label}</span>
+                {item.badge && item.badge > 0 ? (
+                  <>
+                    <span className="sr-only">{item.badge} unread</span>
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-2 right-[25%] font-mono text-[10px] font-medium text-[#7A232E] tabular-nums"
+                    >
+                      {item.badge}
+                    </span>
+                  </>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </>
+  );
+}

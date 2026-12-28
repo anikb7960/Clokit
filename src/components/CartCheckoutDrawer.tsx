@@ -1,0 +1,819 @@
+import {
+  AlertCircle,
+  ArrowLeft,
+  CheckCircle2,
+  CreditCard,
+  Loader2,
+  Lock,
+  Minus,
+  Plus,
+  ShoppingBag,
+  Trash2,
+  Truck,
+  X,
+} from 'lucide-react';
+import {useEffect, useState, type FormEvent} from 'react';
+import {useStore} from '../context/StoreContext';
+import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
+import {formatMoney, LIMITS, type Order, type PaymentMethod} from '../types';
+
+interface CartCheckoutDrawerProps {
+  onOrderComplete: (order: Order) => void;
+}
+
+const FREE_SHIPPING_THRESHOLD = 999;
+const FLAT_SHIPPING_FEE = 79;
+
+export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
+  const {
+    user,
+    signIn,
+    cart,
+    cartSubtotal,
+    isCartOpen,
+    setCartOpen,
+    cartInitialStep,
+    updateCartQuantity,
+    removeFromCart,
+    placeOrder,
+    pushToast,
+  } = useStore();
+
+  const [step, setStep] = useState<'bag' | 'checkout' | 'done'>('bag');
+  const [customerName, setCustomerName] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [city, setCity] = useState('');
+  const [postalCode, setPostalCode] = useState('');
+  const [pinStatus, setPinStatus] = useState<
+    'idle' | 'checking' | 'valid' | 'invalid' | 'unavailable'
+  >('idle');
+  const [pinMessage, setPinMessage] = useState('');
+  const [giftCardNote, setGiftCardNote] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
+  const [gatewayConfig, setGatewayConfig] = useState({
+    upiConfigured: false,
+    razorpayConfigured: false,
+    stripeConfigured: false,
+    paypalConfigured: false,
+    paypalMode: 'sandbox',
+  });
+
+  const verifyPinCode = async (rawPin: string): Promise<'valid' | 'invalid' | 'unavailable'> => {
+    const cleanPin = rawPin.replace(/\D/g, '');
+    if (!/^[1-9][0-9]{5}$/.test(cleanPin)) {
+      setPinStatus('invalid');
+      setPinMessage('Enter a valid 6-digit Indian PIN code (cannot start with 0).');
+      return 'invalid';
+    }
+
+    setPinStatus('checking');
+    setPinMessage('Verifying PIN code with India Post...');
+    try {
+      const res = await fetch(`/api/verify-pincode/${encodeURIComponent(cleanPin)}`);
+      const data = (await res.json()) as {
+        valid?: boolean | null;
+        officeName?: string;
+        district?: string;
+        state?: string;
+        cityState?: string;
+        error?: string;
+      };
+
+      if (data.valid === true) {
+        const locationLabel = [data.officeName, data.district, data.state]
+          .filter(Boolean)
+          .join(', ');
+        setPinStatus('valid');
+        setPinMessage(`Verified delivery area: ${locationLabel}`);
+        if (data.cityState) {
+          setCity((prev) => (prev.trim() ? prev : data.cityState || ''));
+        }
+        return 'valid';
+      }
+
+      if (data.valid === false) {
+        setPinStatus('invalid');
+        setPinMessage(
+          data.error || 'PIN code not found in India Post directory. Please check and retry.',
+        );
+        return 'invalid';
+      }
+
+      setPinStatus('unavailable');
+      setPinMessage('Format valid. India Post lookup is temporarily unreachable.');
+      return 'unavailable';
+    } catch {
+      setPinStatus('unavailable');
+      setPinMessage('Format valid. India Post lookup is temporarily unreachable.');
+      return 'unavailable';
+    }
+  };
+
+  useEffect(() => {
+    const clean = postalCode.replace(/\D/g, '');
+    if (!clean) {
+      setPinStatus('idle');
+      setPinMessage('');
+      return;
+    }
+    if (clean.length < 6) {
+      setPinStatus('idle');
+      setPinMessage('Enter all 6 digits to verify delivery area.');
+      return;
+    }
+    if (!/^[1-9][0-9]{5}$/.test(clean)) {
+      setPinStatus('invalid');
+      setPinMessage('Indian PIN codes cannot start with 0.');
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      void verifyPinCode(clean);
+    }, 300);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [postalCode]);
+
+  useEffect(() => {
+    if (isCartOpen) {
+      fetch('/api/payments/config')
+        .then((r) => r.json())
+        .then((data) => setGatewayConfig(data))
+        .catch(() => {});
+    }
+  }, [isCartOpen]);
+
+  useEffect(() => {
+    if (user) {
+      setCustomerName((prev) => prev || user.displayName || '');
+      setCustomerEmail((prev) => prev || user.email || '');
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (isCartOpen) {
+      setStep(cartInitialStep);
+      setError('');
+    } else {
+      setStep('bag');
+      setError('');
+    }
+  }, [isCartOpen, cartInitialStep]);
+
+  if (!isCartOpen) return null;
+
+  const shippingFee =
+    cart.length === 0 || cartSubtotal >= FREE_SHIPPING_THRESHOLD ? 0 : FLAT_SHIPPING_FEE;
+  const orderTotal = cartSubtotal + shippingFee;
+  const remainingForFreeShip = Math.max(0, FREE_SHIPPING_THRESHOLD - cartSubtotal);
+
+  const handleCheckoutSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError('');
+
+    if (!user) {
+      setError('Please sign in with Google to link this order to your account for tracking.');
+      return;
+    }
+
+    const cleanPin = postalCode.replace(/\D/g, '');
+    if (!/^[1-9][0-9]{5}$/.test(cleanPin)) {
+      setPinStatus('invalid');
+      setPinMessage('Enter a valid 6-digit Indian PIN code (cannot start with 0).');
+      setError('Please enter a valid 6-digit Indian PIN code before placing your order.');
+      return;
+    }
+
+    if (pinStatus !== 'valid' && pinStatus !== 'unavailable') {
+      const checkResult = await verifyPinCode(cleanPin);
+      if (checkResult === 'invalid') {
+        setError('Invalid PIN code — order blocked to prevent fake or undeliverable orders.');
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      let paymentRef = 'COD';
+      let paymentStatus: 'paid_test' | 'cod_pending' = 'cod_pending';
+
+      if (paymentMethod === 'upi') {
+        const res = await fetch('/api/payments/upi-intent', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            amount: orderTotal,
+            orderNumber: 'PENDING',
+          }),
+        });
+        const data = (await res.json()) as {
+          error?: string;
+          paymentRef?: string;
+          paymentStatus?: 'paid_test';
+        };
+        if (!res.ok || !data.paymentRef) {
+          throw new Error(data.error || 'UPI payment initialization failed.');
+        }
+        paymentRef = data.paymentRef;
+        paymentStatus = data.paymentStatus || 'paid_test';
+      } else if (paymentMethod === 'razorpay') {
+        const res = await fetch('/api/payments/razorpay-order', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            amount: orderTotal,
+            orderNumber: 'PENDING',
+          }),
+        });
+        const data = (await res.json()) as {
+          error?: string;
+          paymentRef?: string;
+          paymentStatus?: 'paid_test';
+        };
+        if (!res.ok || !data.paymentRef) {
+          throw new Error(data.error || 'Razorpay order initialization failed.');
+        }
+        paymentRef = data.paymentRef;
+        paymentStatus = data.paymentStatus || 'paid_test';
+      } else if (paymentMethod === 'stripe') {
+        const res = await fetch('/api/payments/stripe-intent', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            amount: orderTotal,
+            currency: 'inr',
+            customerEmail,
+            orderNumber: 'PENDING',
+          }),
+        });
+        const data = (await res.json()) as {
+          error?: string;
+          paymentRef?: string;
+          paymentStatus?: 'paid_test';
+        };
+        if (!res.ok || !data.paymentRef) {
+          throw new Error(data.error || 'Stripe payment initialization failed.');
+        }
+        paymentRef = data.paymentRef;
+        paymentStatus = data.paymentStatus || 'paid_test';
+      } else if (paymentMethod === 'paypal') {
+        const res = await fetch('/api/payments/paypal-order', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            amount: orderTotal,
+            currency: 'INR',
+            orderNumber: 'PENDING',
+          }),
+        });
+        const data = (await res.json()) as {
+          error?: string;
+          paymentRef?: string;
+          paymentStatus?: 'paid_test';
+        };
+        if (!res.ok || !data.paymentRef) {
+          throw new Error(data.error || 'PayPal checkout initialization failed.');
+        }
+        paymentRef = data.paymentRef;
+        paymentStatus = data.paymentStatus || 'paid_test';
+      }
+
+      const created = await placeOrder({
+        customerName,
+        customerEmail,
+        phone,
+        address,
+        city,
+        postalCode,
+        giftCardNote,
+        paymentMethod,
+        paymentStatus,
+        paymentRef,
+        shippingFee,
+      });
+
+      setConfirmedOrder(created);
+      setStep('done');
+      pushToast(
+        `Order ${created.orderNumber} confirmed`,
+        'Live tracking is now ready in your Orders tab.',
+        'success',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Checkout could not be completed.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const stepIndex = step === 'bag' ? 0 : step === 'checkout' ? 1 : 2;
+  const inputCls =
+    'w-full min-h-[44px] px-3.5 rounded-none bg-white border border-[#E6E1D9] text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end bg-[#1F1D1B]/50 backdrop-blur-[2px] animate-fade-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Shopping bag and checkout"
+      onClick={() => setCartOpen(false)}
+    >
+      <div
+        className="w-full sm:max-w-md max-h-[92vh] sm:max-h-full sm:h-full bg-[#FAF9F7] rounded-t-2xl sm:rounded-none sm:border-l border-[#1F1D1B]/10 flex flex-col animate-sheet-up sm:animate-drawer-in"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header + mobile drag handle + step progress */}
+        <div className="bg-[#FAF9F7] border-b border-[#1F1D1B]/10 shrink-0 rounded-t-2xl sm:rounded-none">
+          <div className="sm:hidden w-10 h-1 rounded-full bg-[#B8B1A8] mx-auto mt-2.5" />
+          <div className="h-14 px-5 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              {step === 'checkout' ? (
+                <button
+                  type="button"
+                  onClick={() => setStep('bag')}
+                  aria-label="Back to bag"
+                  className="p-1.5 -ml-1.5 hover:bg-[#F3F1ED] cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" strokeWidth={1.6} />
+                </button>
+              ) : null}
+              <h2 className="font-serif text-2xl font-medium text-[#1F1D1B]">
+                {step === 'bag'
+                  ? 'Your Bag'
+                  : step === 'checkout'
+                    ? 'Checkout'
+                    : 'Thank You'}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCartOpen(false)}
+              aria-label="Close drawer"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-[#F3F1ED] active:scale-[0.94] cursor-pointer"
+            >
+              <X className="w-5 h-5" strokeWidth={1.6} />
+            </button>
+          </div>
+
+          <div className="px-5 pb-3.5 flex items-center gap-2">
+            {['Bag', 'Details', 'Receipt'].map((label, idx) => (
+              <div key={label} className="flex-1 flex flex-col gap-1.5">
+                <div
+                  className={`h-[2px] transition-colors ${
+                    idx <= stepIndex ? 'bg-[#7A232E]' : 'bg-[#E6E1D9]'
+                  }`}
+                />
+                <span
+                  className={`text-[10px] font-medium uppercase tracking-[0.12em] ${
+                    idx === stepIndex ? 'text-[#1F1D1B]' : 'text-[#6B655E]'
+                  }`}
+                >
+                  {label}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Scrollable body */}
+        <div className="flex-1 overflow-y-auto px-5 py-5">
+          {step === 'bag' ? (
+            cart.length === 0 ? (
+              <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center py-10">
+                <ShoppingBag className="w-9 h-9 text-[#B8B1A8] stroke-1 mb-3" />
+                <p className="font-serif text-2xl font-medium text-[#1F1D1B]">
+                  Your bag is empty
+                </p>
+                <p className="mt-1.5 text-sm text-[#6B655E] max-w-xs">
+                  Add a handmade sunflower or velvet bouquet to get started.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setCartOpen(false)}
+                  className="mt-6 min-h-[44px] px-6 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
+                >
+                  Browse Bouquets
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <p className="text-xs text-[#6B655E] pb-3 border-b border-[#1F1D1B]/10">
+                  {remainingForFreeShip > 0 ? (
+                    <>
+                      Add{' '}
+                      <span className="font-mono text-[#1F1D1B]">
+                        {formatMoney(remainingForFreeShip)}
+                      </span>{' '}
+                      more for free pan-India delivery.
+                    </>
+                  ) : (
+                    <span className="text-[#105B3D] font-medium">
+                      Your order qualifies for free pan-India delivery.
+                    </span>
+                  )}
+                </p>
+
+                <ul className="divide-y divide-[#1F1D1B]/10">
+                  {cart.map((item) => (
+                    <li key={item.productId} className="py-4 flex gap-3.5">
+                      <img
+                        src={item.imageUrl}
+                        alt={item.name}
+                        referrerPolicy="no-referrer"
+                        className="w-20 h-24 object-cover bg-[#F3F1ED] border border-[#1F1D1B]/10 shrink-0"
+                      />
+                      <div className="flex-1 min-w-0 flex flex-col">
+                        <div className="flex items-start justify-between gap-2">
+                          <h3 className="font-serif text-[18px] font-medium text-[#1F1D1B] leading-snug">
+                            {item.name}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => removeFromCart(item.productId)}
+                            aria-label={`Remove ${item.name}`}
+                            className="p-1 text-[#6B655E] hover:text-[#7A232E] cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" strokeWidth={1.6} />
+                          </button>
+                        </div>
+                        <span className="text-[11px] uppercase tracking-[0.08em] text-[#6B655E] mt-0.5">
+                          {item.category}
+                        </span>
+                        {item.giftNote ? (
+                          <span className="text-xs text-[#7A232E] mt-1 truncate">
+                            Card: “{item.giftNote}”
+                          </span>
+                        ) : null}
+
+                        <div className="mt-auto pt-2.5 flex items-center justify-between">
+                          <div className="flex items-center border border-[#1F1D1B]/15 bg-white h-8">
+                            <button
+                              type="button"
+                              onClick={() => updateCartQuantity(item.productId, item.quantity - 1)}
+                              aria-label="Decrease quantity"
+                              className="w-7 h-full flex items-center justify-center hover:bg-[#F3F1ED] cursor-pointer"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <span className="w-6 text-center font-mono text-xs font-medium tabular-nums">
+                              {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateCartQuantity(item.productId, item.quantity + 1)}
+                              aria-label="Increase quantity"
+                              className="w-7 h-full flex items-center justify-center hover:bg-[#F3F1ED] cursor-pointer"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <span className="font-mono text-sm font-medium text-[#1F1D1B] tabular-nums">
+                            {formatMoney(item.price * item.quantity)}
+                          </span>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )
+          ) : step === 'checkout' ? (
+            <form id="checkout-form" onSubmit={handleCheckoutSubmit} className="space-y-6">
+              {!user ? (
+                <div className="p-4 bg-[#F3F1ED] border border-[#1F1D1B]/10">
+                  <p className="text-sm font-medium text-[#1F1D1B]">
+                    Sign in to track your delivery
+                  </p>
+                  <p className="mt-1 text-xs text-[#6B655E] leading-relaxed">
+                    Your receipt and live studio tracking alerts stay safely connected to your Google account.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void signIn()}
+                    className="mt-3 w-full min-h-[42px] rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#5E1A23] cursor-pointer"
+                  >
+                    Sign in with Google
+                  </button>
+                </div>
+              ) : null}
+
+              <fieldset className="space-y-3">
+                <legend className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#1F1D1B] mb-2">
+                  Delivery details
+                </legend>
+                <input
+                  type="text"
+                  required
+                  minLength={1}
+                  maxLength={LIMITS.NAME_MAX}
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="Full name"
+                  className={inputCls}
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="email"
+                    required
+                    minLength={3}
+                    maxLength={200}
+                    value={customerEmail}
+                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    placeholder="Email address"
+                    className={inputCls}
+                  />
+                  <input
+                    type="tel"
+                    required
+                    minLength={3}
+                    maxLength={LIMITS.PHONE_MAX}
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="10-digit mobile (+91)"
+                    className={inputCls}
+                  />
+                </div>
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={LIMITS.ADDRESS_MAX}
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="House/Flat no., building, area, landmark"
+                  className={inputCls}
+                />
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      required
+                      minLength={1}
+                      maxLength={LIMITS.CITY_MAX}
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                      placeholder="City & State"
+                      className={inputCls}
+                    />
+                    <div className="relative">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[1-9][0-9]{5}"
+                        required
+                        minLength={6}
+                        maxLength={6}
+                        value={postalCode}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                          setPostalCode(digits);
+                          setError('');
+                        }}
+                        placeholder="6-digit PIN code"
+                        aria-invalid={pinStatus === 'invalid'}
+                        aria-describedby="pincode-status"
+                        className={`${inputCls} pr-9 font-mono tabular-nums ${
+                          pinStatus === 'invalid'
+                            ? 'border-[#7A232E] focus:border-[#7A232E]'
+                            : pinStatus === 'valid'
+                              ? 'border-[#105B3D] focus:border-[#105B3D]'
+                              : ''
+                        }`}
+                      />
+                      <span className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none">
+                        {pinStatus === 'checking' ? (
+                          <Loader2 className="w-4 h-4 text-[#6B655E] animate-spin" />
+                        ) : pinStatus === 'valid' ? (
+                          <CheckCircle2 className="w-4 h-4 text-[#105B3D]" strokeWidth={1.8} />
+                        ) : pinStatus === 'invalid' ? (
+                          <AlertCircle className="w-4 h-4 text-[#7A232E]" strokeWidth={1.8} />
+                        ) : null}
+                      </span>
+                    </div>
+                  </div>
+                  {pinMessage ? (
+                    <p
+                      id="pincode-status"
+                      className={`text-[11px] leading-snug ${
+                        pinStatus === 'valid'
+                          ? 'text-[#105B3D]'
+                          : pinStatus === 'invalid'
+                            ? 'text-[#7A232E] font-medium'
+                            : 'text-[#6B655E]'
+                      }`}
+                    >
+                      {pinMessage}
+                    </p>
+                  ) : null}
+                </div>
+                <input
+                  type="text"
+                  maxLength={LIMITS.NOTE_MAX}
+                  value={giftCardNote}
+                  onChange={(e) => setGiftCardNote(e.target.value)}
+                  placeholder="Greeting card note (optional)"
+                  className={inputCls}
+                />
+              </fieldset>
+
+              <fieldset className="space-y-2.5">
+                <legend className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#1F1D1B] flex items-center gap-1.5 mb-2">
+                  <Lock className="w-3.5 h-3.5 text-[#7A232E]" strokeWidth={1.6} />
+                  Payment method
+                </legend>
+
+                {[
+                  {
+                    id: 'upi' as const,
+                    label: 'UPI (GPay, PhonePe, Paytm)',
+                    desc: gatewayConfig.upiConfigured
+                      ? 'Instant UPI transfer'
+                      : 'Instant UPI transfer (Sandbox Mode)',
+                    icon: Lock,
+                  },
+                  {
+                    id: 'razorpay' as const,
+                    label: 'Razorpay',
+                    desc: gatewayConfig.razorpayConfigured
+                      ? 'Cards, NetBanking & Wallets (Live)'
+                      : 'Cards, NetBanking & Wallets (Test Mode)',
+                    icon: CreditCard,
+                  },
+                  {
+                    id: 'stripe' as const,
+                    label: 'Stripe (Cards)',
+                    desc: gatewayConfig.stripeConfigured
+                      ? 'International & Indian cards (Live)'
+                      : 'International & Indian cards (Test Mode)',
+                    icon: CreditCard,
+                  },
+                  {
+                    id: 'paypal' as const,
+                    label: 'PayPal',
+                    desc: gatewayConfig.paypalConfigured
+                      ? `PayPal Express (${gatewayConfig.paypalMode})`
+                      : 'PayPal Express (Sandbox Mode)',
+                    icon: Lock,
+                  },
+                  {
+                    id: 'cod' as const,
+                    label: 'Cash on Delivery (COD)',
+                    desc: 'Pay in cash when your bouquet arrives',
+                    icon: Truck,
+                  },
+                ].map((opt) => {
+                  const Icon = opt.icon;
+                  const active = paymentMethod === opt.id;
+                  return (
+                    <label
+                      key={opt.id}
+                      className={`flex items-start gap-3 p-3.5 border cursor-pointer transition-colors bg-white ${
+                        active
+                          ? 'border-[#7A232E]'
+                          : 'border-[#E6E1D9] hover:border-[#B8B1A8]'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="paymentMethod"
+                        value={opt.id}
+                        checked={active}
+                        onChange={() => setPaymentMethod(opt.id)}
+                        className="mt-1 accent-[#7A232E]"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium text-[#1F1D1B]">{opt.label}</span>
+                          <Icon className="w-4 h-4 text-[#6B655E]" strokeWidth={1.6} />
+                        </div>
+                        <span className="block text-xs text-[#6B655E] mt-0.5">{opt.desc}</span>
+                      </div>
+                    </label>
+                  );
+                })}
+
+                {paymentMethod !== 'cod' ? (
+                  <p className="text-xs text-[#6B655E] leading-relaxed pt-1">
+                    When live merchant keys are not configured on the server, orders record a verified sandbox payment reference without charging any account.
+                  </p>
+                ) : null}
+              </fieldset>
+
+              {error ? <p className="text-xs text-[#7A232E] font-medium">{error}</p> : null}
+            </form>
+          ) : confirmedOrder ? (
+            <div className="py-8 text-center space-y-5">
+              <img
+                src={BRAND_LOGO}
+                alt={BRAND_NAME}
+                className="h-16 w-auto aspect-[3/2] object-cover mx-auto border border-[#7A232E]/20"
+              />
+              <CheckCircle2 className="w-9 h-9 text-[#105B3D] mx-auto stroke-[1.6]" />
+              <div>
+                <h3 className="font-serif text-3xl font-medium text-[#1F1D1B]">
+                  Order <span className="font-mono text-2xl">{confirmedOrder.orderNumber}</span>
+                </h3>
+                <p className="mt-1.5 text-sm text-[#6B655E]">
+                  {BRAND_NAME} has received your order and will begin preparing it shortly.
+                </p>
+              </div>
+
+              <div className="text-left bg-white border border-[#1F1D1B]/10 p-5 space-y-2.5 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-[#6B655E]">Payment</span>
+                  <span className="font-medium capitalize text-[#1F1D1B]">
+                    {confirmedOrder.paymentMethod === 'cod'
+                      ? 'Cash on Delivery'
+                      : confirmedOrder.paymentMethod}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#6B655E]">Reference</span>
+                  <span className="font-mono text-xs text-[#1F1D1B] truncate">
+                    {confirmedOrder.paymentRef}
+                  </span>
+                </div>
+                <div className="flex justify-between pt-2.5 border-t border-[#1F1D1B]/10">
+                  <span className="font-medium text-[#1F1D1B]">Total</span>
+                  <span className="font-mono font-medium text-[#1F1D1B] tabular-nums">
+                    {formatMoney(confirmedOrder.total)}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCartOpen(false);
+                  onOrderComplete(confirmedOrder);
+                }}
+                className="w-full min-h-[48px] rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
+              >
+                Track My Order
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Sticky Footer totals & CTA */}
+        {step !== 'done' && cart.length > 0 ? (
+          <div className="px-5 pt-4 pb-5 pb-safe bg-[#FAF9F7] border-t border-[#1F1D1B]/10 space-y-3 shrink-0">
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between text-[#6B655E]">
+                <span>Subtotal</span>
+                <span className="font-mono tabular-nums">{formatMoney(cartSubtotal)}</span>
+              </div>
+              <div className="flex justify-between text-[#6B655E]">
+                <span>Delivery</span>
+                <span className="font-mono tabular-nums">
+                  {shippingFee === 0 ? 'Free' : formatMoney(shippingFee)}
+                </span>
+              </div>
+              <div className="flex justify-between font-medium text-[#1F1D1B] pt-2 border-t border-[#1F1D1B]/10">
+                <span>Total</span>
+                <span className="font-mono tabular-nums">{formatMoney(orderTotal)}</span>
+              </div>
+            </div>
+
+            {step === 'bag' ? (
+              <button
+                type="button"
+                onClick={() => setStep('checkout')}
+                className="w-full min-h-[48px] rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
+              >
+                Continue to Checkout
+              </button>
+            ) : (
+              <button
+                type="submit"
+                form="checkout-form"
+                disabled={submitting || !user || pinStatus === 'invalid' || pinStatus === 'checking'}
+                className="w-full min-h-[48px] rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#5E1A23] active:scale-[0.98] disabled:bg-[#E6E1D9] disabled:text-[#6B655E] disabled:cursor-not-allowed transition-all cursor-pointer"
+              >
+                {submitting ? (
+                  'Placing Order...'
+                ) : (
+                  <span>
+                    {paymentMethod === 'cod'
+                      ? 'Place COD Order'
+                      : paymentMethod === 'upi'
+                        ? 'Pay via UPI'
+                        : paymentMethod === 'razorpay'
+                          ? 'Pay via Razorpay'
+                          : `Pay with ${paymentMethod === 'stripe' ? 'Stripe' : 'PayPal'}`}{' '}
+                    · <span className="font-mono tracking-normal tabular-nums">{formatMoney(orderTotal)}</span>
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
