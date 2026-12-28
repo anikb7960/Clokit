@@ -1,13 +1,14 @@
 import {Bell, Download, Package, Tag} from 'lucide-react';
 import {useState} from 'react';
 import {useStore} from '../context/StoreContext';
-import {DEFAULT_BROADCAST_PREVIEW} from '../data/catalog';
+import {BRAND_LOGO, BRAND_NAME, DEFAULT_BROADCAST_PREVIEW} from '../data/catalog';
 import {usePWAInstall} from '../hooks/usePWAInstall';
 import {formatTimestamp} from '../types';
 
 export function AlertsView({onGoOrders}: {onGoOrders: () => void}) {
   const {
     user,
+    authReady,
     signIn,
     broadcasts,
     userNotifications,
@@ -21,6 +22,40 @@ export function AlertsView({onGoOrders}: {onGoOrders: () => void}) {
 
   const {isInstallable, isInstalled, isIOS, install} = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+
+  if (!authReady) {
+    return (
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-16 text-center text-sm text-[#6B655E]">
+        Loading alerts...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <section className="max-w-lg mx-auto px-4 sm:px-6 py-24 text-center">
+        <img
+          src={BRAND_LOGO}
+          alt={BRAND_NAME}
+          className="h-20 w-auto aspect-[3/2] object-cover mx-auto mb-5 border border-[#7A232E]/20"
+        />
+        <Bell className="w-6 h-6 text-[#7A232E] stroke-[1.5] mx-auto mb-2" />
+        <h1 className="font-serif text-4xl font-medium text-[#1F1D1B]">
+          Alerts &amp; Flash Sales
+        </h1>
+        <p className="mt-2.5 text-sm text-[#6B655E] leading-relaxed">
+          Sign in with Google to view your personal delivery alerts, flash sales, and promo codes.
+        </p>
+        <button
+          type="button"
+          onClick={() => void signIn()}
+          className="mt-7 min-h-[46px] px-7 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
+        >
+          Sign in with Google
+        </button>
+      </section>
+    );
+  }
 
   const visibleBroadcasts = broadcasts.length > 0 ? broadcasts : [DEFAULT_BROADCAST_PREVIEW];
 

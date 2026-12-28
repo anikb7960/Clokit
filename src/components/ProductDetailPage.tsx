@@ -29,7 +29,7 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
   const {
     user,
     isAdmin,
-    signIn,
+    openLoginPrompt,
     reviews,
     addToCart,
     setCartOpen,
@@ -81,11 +81,25 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
   ];
 
   const handleBuyNow = () => {
+    if (!user) {
+      openLoginPrompt('Sign in with your Google account to buy this bouquet and continue to checkout.', () => {
+        addToCart(product, quantity, giftNote);
+        openCheckout();
+      });
+      return;
+    }
     addToCart(product, quantity, giftNote);
     openCheckout();
   };
 
   const handleAddToBag = () => {
+    if (!user) {
+      openLoginPrompt('Sign in with your Google account to add this bouquet to your bag.', () => {
+        addToCart(product, quantity, giftNote);
+        setCartOpen(true);
+      });
+      return;
+    }
     addToCart(product, quantity, giftNote);
     setCartOpen(true);
   };
@@ -370,74 +384,75 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
           <section className="pt-6 border-t border-[#1F1D1B]/10">
             <div className="flex items-baseline justify-between">
               <h2 className="font-serif text-2xl font-medium text-[#1F1D1B]">
-                Customer Notes ({productReviews.length})
+                {user ? `Customer Notes (${productReviews.length})` : 'Customer Notes'}
               </h2>
-              {product.reviewCount > 0 ? (
+              {user && product.reviewCount > 0 ? (
                 <span className="font-mono text-xs text-[#6B655E] tabular-nums">
                   {product.ratingAvg.toFixed(1)} avg
                 </span>
               ) : null}
             </div>
 
-            {productReviews.length === 0 ? (
-              <p className="mt-3 text-sm text-[#6B655E]">
-                No reviews yet. Be the first customer to share a note on this bouquet.
-              </p>
+            {!user ? (
+              <div className="mt-4 bg-white border border-[#1F1D1B]/10 p-5 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <span className="text-xs text-[#6B655E] leading-relaxed">
+                  Sign in with Google to view verified customer notes and leave your own review.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openLoginPrompt('Sign in with your Google account to view and write bouquet reviews.')}
+                  className="min-h-[38px] px-4 rounded-none border border-[#7A232E] text-[#7A232E] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#7A232E] hover:text-[#FAF9F7] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Sign In
+                </button>
+              </div>
             ) : (
-              <ul className="mt-4 divide-y divide-[#1F1D1B]/10">
-                {productReviews.map((r) => (
-                  <li key={r.id} className="py-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-xs text-[#6B655E]">
-                        <span className="font-medium text-[#1F1D1B]">{r.authorName}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{formatTimestamp(r.createdAt)}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="inline-flex items-center gap-0.5 text-[#C79F56]">
-                          {Array.from({length: 5}).map((_, i) => (
-                            <Star
-                              key={i}
-                              className={`w-3.5 h-3.5 ${
-                                i < r.rating ? 'fill-[#C79F56]' : 'text-[#E6E1D9]'
-                              }`}
-                            />
-                          ))}
-                        </span>
-                        {isAdmin || (user && user.uid === r.userId) ? (
-                          <button
-                            type="button"
-                            onClick={() => void deleteReview(r.id)}
-                            aria-label="Delete review"
-                            className="p-1 text-[#6B655E] hover:text-[#7A232E] cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                    <p className="mt-1.5 text-sm text-[#3F3A35] leading-relaxed">{r.comment}</p>
-                  </li>
-                ))}
-              </ul>
-            )}
+              <>
+                {productReviews.length === 0 ? (
+                  <p className="mt-3 text-sm text-[#6B655E]">
+                    No reviews yet. Be the first customer to share a note on this bouquet.
+                  </p>
+                ) : (
+                  <ul className="mt-4 divide-y divide-[#1F1D1B]/10">
+                    {productReviews.map((r) => (
+                      <li key={r.id} className="py-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs text-[#6B655E]">
+                            <span className="font-medium text-[#1F1D1B]">{r.authorName}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{formatTimestamp(r.createdAt)}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center gap-0.5 text-[#C79F56]">
+                              {Array.from({length: 5}).map((_, i) => (
+                                <Star
+                                  key={i}
+                                  className={`w-3.5 h-3.5 ${
+                                    i < r.rating ? 'fill-[#C79F56]' : 'text-[#E6E1D9]'
+                                  }`}
+                                />
+                              ))}
+                            </span>
+                            {isAdmin || (user && user.uid === r.userId) ? (
+                              <button
+                                type="button"
+                                onClick={() => void deleteReview(r.id)}
+                                aria-label="Delete review"
+                                className="p-1 text-[#6B655E] hover:text-[#7A232E] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                        <p className="mt-1.5 text-sm text-[#3F3A35] leading-relaxed">{r.comment}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
-            <div className="mt-5 pt-4 border-t border-[#1F1D1B]/10">
-              {!user ? (
-                <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <span className="text-xs text-[#6B655E]">
-                    Sign in to leave a verified customer review.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void signIn()}
-                    className="min-h-[38px] px-4 rounded-none border border-[#7A232E] text-[#7A232E] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#7A232E] hover:text-[#FAF9F7] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    Sign In
-                  </button>
-                </div>
-              ) : (
-                <form onSubmit={handleReviewSubmit} className="space-y-3">
+                <div className="mt-5 pt-4 border-t border-[#1F1D1B]/10">
+                  <form onSubmit={handleReviewSubmit} className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-medium uppercase tracking-[0.1em] text-[#1F1D1B]">
                       Leave a review
@@ -488,9 +503,10 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
                   >
                     {submitting ? 'Posting...' : 'Post Review'}
                   </button>
-                </form>
-              )}
-            </div>
+                  </form>
+                </div>
+              </>
+            )}
           </section>
         </div>
       </div>

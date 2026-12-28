@@ -99,6 +99,10 @@ interface StoreContextValue {
   isAdmin: boolean;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
+  loginPromptOpen: boolean;
+  loginPromptReason: string;
+  openLoginPrompt: (reason?: string, onSuccess?: () => void) => void;
+  closeLoginPrompt: () => void;
 
   // Data
   products: Product[];
@@ -210,18 +214,57 @@ export function StoreProvider({children}: {children: ReactNode}) {
 
   const [isCartOpen, setCartOpenRaw] = useState(false);
   const [cartInitialStep, setCartInitialStep] = useState<'bag' | 'checkout'>('bag');
-  const setCartOpen = useCallback((open: boolean) => {
-    if (!open) {
-      setCartInitialStep('bag');
-    } else {
-      setCartInitialStep('bag');
-    }
-    setCartOpenRaw(open);
+  const [loginPromptOpen, setLoginPromptOpen] = useState(false);
+  const [loginPromptReason, setLoginPromptReason] = useState('');
+  const pendingActionRef = useRef<(() => void) | null>(null);
+  const hydratedUidRef = useRef<string | null>(null);
+
+  const openLoginPrompt = useCallback((reason?: string, onSuccess?: () => void) => {
+    setLoginPromptReason(
+      reason ||
+        'Sign in with your Google account to view your saved data, add bouquets to your bag, and place orders.',
+    );
+    pendingActionRef.current = onSuccess ?? null;
+    setLoginPromptOpen(true);
   }, []);
+
+  const closeLoginPrompt = useCallback(() => {
+    pendingActionRef.current = null;
+    setLoginPromptOpen(false);
+  }, []);
+
+  const setCartOpen = useCallback(
+    (open: boolean) => {
+      if (!open) {
+        setCartInitialStep('bag');
+        setCartOpenRaw(false);
+        return;
+      }
+      if (!auth.currentUser) {
+        openLoginPrompt('Sign in with your Google account to view your shopping bag.', () => {
+          setCartInitialStep('bag');
+          setCartOpenRaw(true);
+        });
+        return;
+      }
+      setCartInitialStep('bag');
+      setCartOpenRaw(true);
+    },
+    [openLoginPrompt],
+  );
+
   const openCheckout = useCallback(() => {
+    if (!auth.currentUser) {
+      openLoginPrompt('Sign in with your Google account to continue to checkout.', () => {
+        setCartInitialStep('checkout');
+        setCartOpenRaw(true);
+      });
+      return;
+    }
     setCartInitialStep('checkout');
     setCartOpenRaw(true);
-  }, []);
+  }, [openLoginPrompt]);
+
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | 'unsupported'
@@ -231,50 +274,43 @@ export function StoreProvider({children}: {children: ReactNode}) {
       : 'unsupported',
   );
 
-  const [cart, setCart] = useState<CartItem[]>(() => {
-    try {
-      const saved = window.localStorage.getItem(CART_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as CartItem[];
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return [];
-  });
+  // Never hydrate or show bag/wishlist data when signed out.
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [wishlistIds, setWishlistIds] = useState<string[]>([]);
 
-  const [wishlistIds, setWishlistIds] = useState<string[]>(() => {
-    try {
-      const saved = window.localStorage.getItem(WISHLIST_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as string[];
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return [];
-  });
-
+  // Remove legacy unscoped guest storage keys so logged-out sessions never display stale data.
   useEffect(() => {
     try {
-      window.localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistIds));
+      window.localStorage.removeItem(CART_STORAGE_KEY);
+      window.localStorage.removeItem(WISHLIST_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user || hydratedUidRef.current !== user.uid) return;
+    try {
+      window.localStorage.setItem(
+        `${WISHLIST_STORAGE_KEY}_${user.uid}`,
+        JSON.stringify(wishlistIds),
+      );
     } catch {
       // ignore storage quota errors
     }
-  }, [wishlistIds]);
+  }, [user, wishlistIds]);
 
   const knownBroadcastIds = useRef<Set<string> | null>(null);
   const knownNotifIds = useRef<Set<string> | null>(null);
 
   useEffect(() => {
+    if (!user || hydratedUidRef.current !== user.uid) return;
     try {
-      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+      window.localStorage.setItem(`${CART_STORAGE_KEY}_${user.uid}`, JSON.stringify(cart));
     } catch {
       // ignore storage quota errors
     }
-  }, [cart]);
+  }, [user, cart]);
 
   const pushToast = useCallback(
     (title: string, message: string, kind: ToastMessage['kind'] = 'info') => {
@@ -335,13 +371,54 @@ export function StoreProvider({children}: {children: ReactNode}) {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       if (!nextUser) {
+        hydratedUidRef.current = null;
         setIsAdmin(false);
+        setCart([]);
+        setWishlistIds([]);
+        setCartOpenRaw(false);
+        setCartInitialStep('bag');
+        setReviews([]);
+        setBroadcasts([]);
         setCustomerOrders([]);
         setAdminOrders([]);
         setUserNotifications([]);
+        knownBroadcastIds.current = null;
         knownNotifIds.current = null;
         setAuthReady(true);
         return;
+      }
+
+      // Hydrate user-scoped cart and wishlist strictly after sign-in
+      if (hydratedUidRef.current !== nextUser.uid) {
+        let nextCart: CartItem[] = [];
+        let nextWishlist: string[] = [];
+        try {
+          const savedCart = window.localStorage.getItem(`${CART_STORAGE_KEY}_${nextUser.uid}`);
+          if (savedCart) {
+            const parsed = JSON.parse(savedCart) as CartItem[];
+            if (Array.isArray(parsed)) nextCart = parsed;
+          }
+          const savedWishlist = window.localStorage.getItem(
+            `${WISHLIST_STORAGE_KEY}_${nextUser.uid}`,
+          );
+          if (savedWishlist) {
+            const parsed = JSON.parse(savedWishlist) as string[];
+            if (Array.isArray(parsed)) nextWishlist = parsed;
+          }
+        } catch {
+          // ignore storage errors
+        }
+        hydratedUidRef.current = nextUser.uid;
+        setCart(nextCart);
+        setWishlistIds(nextWishlist);
+      }
+
+      // Resume any pending gated action (e.g. Add to Bag / Buy Now) after sign-in
+      setLoginPromptOpen(false);
+      if (pendingActionRef.current) {
+        const resume = pendingActionRef.current;
+        pendingActionRef.current = null;
+        resume();
       }
 
       const isBootstrapped =
@@ -404,8 +481,13 @@ export function StoreProvider({children}: {children: ReactNode}) {
     void refreshPublicCatalog();
   }, [refreshPublicCatalog]);
 
-  // Public reviews (one-time fetch + refresh on submit/delete)
+  // Authenticated reviews (only load after login so customer data stays gated)
+  const uid = user?.uid;
   const refreshReviews = useCallback(async () => {
+    if (!auth.currentUser) {
+      setReviews([]);
+      return;
+    }
     try {
       const rq = query(collection(db, 'reviews'), orderBy('createdAt', 'desc'), limit(50));
       const snap = await getDocs(rq);
@@ -422,11 +504,20 @@ export function StoreProvider({children}: {children: ReactNode}) {
   }, []);
 
   useEffect(() => {
+    if (!authReady || !uid) {
+      setReviews([]);
+      return;
+    }
     void refreshReviews();
-  }, [refreshReviews]);
+  }, [authReady, uid, refreshReviews]);
 
-  // Live broadcasts (flash sales push alerts)
+  // Authenticated broadcasts (flash sales push alerts — hidden until login)
   useEffect(() => {
+    if (!authReady || !uid) {
+      setBroadcasts([]);
+      knownBroadcastIds.current = null;
+      return;
+    }
     const bq = query(collection(db, 'broadcasts'), orderBy('createdAt', 'desc'), limit(25));
     const unsubscribe = onSnapshot(
       bq,
@@ -450,10 +541,9 @@ export function StoreProvider({children}: {children: ReactNode}) {
       },
     );
     return unsubscribe;
-  }, [pushToast]);
+  }, [authReady, uid, pushToast]);
 
   // Authenticated customer orders (live sync for instant tracking updates)
-  const uid = user?.uid;
   useEffect(() => {
     if (!authReady || !uid) return;
     const oq = query(collection(db, 'orders'), where('userId', '==', uid), limit(50));
@@ -574,9 +664,15 @@ export function StoreProvider({children}: {children: ReactNode}) {
     pushToast('Signed out', 'You have been signed out safely.', 'info');
   }, [pushToast]);
 
-  // Cart actions
+  // Cart actions (strictly require signed-in user; open Login popup otherwise)
   const addToCart = useCallback(
     (product: Product, quantity = 1, giftNote = '') => {
+      if (!auth.currentUser) {
+        openLoginPrompt('Sign in with your Google account to add bouquets to your bag.', () => {
+          addToCart(product, quantity, giftNote);
+        });
+        return;
+      }
       const price = getEffectivePrice(product);
       setCart((prev) => {
         const idx = prev.findIndex((item) => item.productId === product.id);
@@ -604,24 +700,38 @@ export function StoreProvider({children}: {children: ReactNode}) {
       });
       pushToast('Added to bag', product.name, 'success');
     },
-    [pushToast],
+    [openLoginPrompt, pushToast],
   );
 
-  const updateCartQuantity = useCallback((productId: string, quantity: number) => {
-    if (quantity <= 0) {
-      setCart((prev) => prev.filter((item) => item.productId !== productId));
-      return;
-    }
-    setCart((prev) =>
-      prev.map((item) =>
-        item.productId === productId ? {...item, quantity: Math.min(20, quantity)} : item,
-      ),
-    );
-  }, []);
+  const updateCartQuantity = useCallback(
+    (productId: string, quantity: number) => {
+      if (!auth.currentUser) {
+        openLoginPrompt('Sign in with your Google account to update your bag.');
+        return;
+      }
+      if (quantity <= 0) {
+        setCart((prev) => prev.filter((item) => item.productId !== productId));
+        return;
+      }
+      setCart((prev) =>
+        prev.map((item) =>
+          item.productId === productId ? {...item, quantity: Math.min(20, quantity)} : item,
+        ),
+      );
+    },
+    [openLoginPrompt],
+  );
 
-  const removeFromCart = useCallback((productId: string) => {
-    setCart((prev) => prev.filter((item) => item.productId !== productId));
-  }, []);
+  const removeFromCart = useCallback(
+    (productId: string) => {
+      if (!auth.currentUser) {
+        openLoginPrompt('Sign in with your Google account to update your bag.');
+        return;
+      }
+      setCart((prev) => prev.filter((item) => item.productId !== productId));
+    },
+    [openLoginPrompt],
+  );
 
   const clearCart = useCallback(() => {
     setCart([]);
@@ -629,6 +739,12 @@ export function StoreProvider({children}: {children: ReactNode}) {
 
   const toggleWishlist = useCallback(
     (productId: string) => {
+      if (!auth.currentUser) {
+        openLoginPrompt('Sign in with your Google account to save bouquets to your wishlist.', () => {
+          setWishlistIds((prev) => (prev.includes(productId) ? prev : [...prev, productId]));
+        });
+        return;
+      }
       setWishlistIds((prev) => {
         const exists = prev.includes(productId);
         const next = exists ? prev.filter((id) => id !== productId) : [...prev, productId];
@@ -640,13 +756,18 @@ export function StoreProvider({children}: {children: ReactNode}) {
         return next;
       });
     },
-    [pushToast],
+    [openLoginPrompt, pushToast],
   );
 
-  const cartCount = useMemo(() => cart.reduce((sum, i) => sum + i.quantity, 0), [cart]);
+  const visibleCart = useMemo(() => (user ? cart : []), [user, cart]);
+  const visibleWishlistIds = useMemo(() => (user ? wishlistIds : []), [user, wishlistIds]);
+  const cartCount = useMemo(
+    () => visibleCart.reduce((sum, i) => sum + i.quantity, 0),
+    [visibleCart],
+  );
   const cartSubtotal = useMemo(
-    () => cart.reduce((sum, i) => sum + i.price * i.quantity, 0),
-    [cart],
+    () => visibleCart.reduce((sum, i) => sum + i.price * i.quantity, 0),
+    [visibleCart],
   );
 
   const unreadCount = useMemo(
@@ -1038,6 +1159,10 @@ export function StoreProvider({children}: {children: ReactNode}) {
       isAdmin,
       signIn,
       signOut,
+      loginPromptOpen,
+      loginPromptReason,
+      openLoginPrompt,
+      closeLoginPrompt,
       products,
       catalogIsPreview,
       productsLoading,
@@ -1047,9 +1172,9 @@ export function StoreProvider({children}: {children: ReactNode}) {
       broadcasts,
       userNotifications,
       unreadCount,
-      wishlistIds,
+      wishlistIds: visibleWishlistIds,
       toggleWishlist,
-      cart,
+      cart: visibleCart,
       cartCount,
       cartSubtotal,
       isCartOpen,
@@ -1085,6 +1210,10 @@ export function StoreProvider({children}: {children: ReactNode}) {
       isAdmin,
       signIn,
       signOut,
+      loginPromptOpen,
+      loginPromptReason,
+      openLoginPrompt,
+      closeLoginPrompt,
       products,
       catalogIsPreview,
       productsLoading,
@@ -1094,9 +1223,9 @@ export function StoreProvider({children}: {children: ReactNode}) {
       broadcasts,
       userNotifications,
       unreadCount,
-      wishlistIds,
+      visibleWishlistIds,
       toggleWishlist,
-      cart,
+      visibleCart,
       cartCount,
       cartSubtotal,
       isCartOpen,

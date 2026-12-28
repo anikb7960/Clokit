@@ -3,7 +3,9 @@ import {useMemo, useState} from 'react';
 import {AlertsView} from './components/AlertsView';
 import {CartCheckoutDrawer} from './components/CartCheckoutDrawer';
 import {ErrorBoundary} from './components/ErrorBoundary';
+import {FaqAccordion} from './components/FaqAccordion';
 import {Header} from './components/Header';
+import {LoginPromptModal} from './components/LoginPromptModal';
 import {LoginView, type AdminSessionState} from './components/LoginView';
 import {OrdersView} from './components/OrdersView';
 import {ProductCard} from './components/ProductCard';
@@ -21,6 +23,8 @@ import {
 
 function StoreShell() {
   const {
+    user,
+    openLoginPrompt,
     products,
     reviews,
     broadcasts,
@@ -29,6 +33,7 @@ function StoreShell() {
     toggleWishlist,
     toasts,
     dismissToast,
+    isCartOpen,
     setCartOpen,
   } = useStore();
 
@@ -57,7 +62,7 @@ function StoreShell() {
     window.scrollTo({top: 0, behavior: 'smooth'});
   };
 
-  const latestBroadcast = broadcasts[0];
+  const latestBroadcast = user ? broadcasts[0] : undefined;
 
   const filteredProducts = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -184,7 +189,16 @@ function StoreShell() {
 
                 <button
                   type="button"
-                  onClick={() => setWishlistOnly((prev) => !prev)}
+                  onClick={() => {
+                    if (!user) {
+                      openLoginPrompt(
+                        'Sign in with your Google account to view your saved wishlist.',
+                        () => setWishlistOnly(true),
+                      );
+                      return;
+                    }
+                    setWishlistOnly((prev) => !prev);
+                  }}
                   aria-pressed={wishlistOnly}
                   className={`relative pb-3 inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.12em] whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     wishlistOnly ? 'text-[#7A232E]' : 'text-[#6B655E] hover:text-[#1F1D1B]'
@@ -244,6 +258,16 @@ function StoreShell() {
                       isWishlisted={wishlistIds.includes(product.id)}
                       onToggleWishlist={toggleWishlist}
                       onQuickAdd={(p) => {
+                        if (!user) {
+                          openLoginPrompt(
+                            'Sign in with your Google account to add this bouquet to your bag.',
+                            () => {
+                              addToCart(p, 1);
+                              setCartOpen(true);
+                            },
+                          );
+                          return;
+                        }
                         addToCart(p, 1);
                         setCartOpen(true);
                       }}
@@ -430,11 +454,26 @@ function StoreShell() {
                   </h2>
                 </div>
                 <span className="font-mono text-xs text-[#6B655E] tabular-nums shrink-0">
-                  {reviews.length} {reviews.length === 1 ? 'note' : 'notes'}
+                  {user ? `${reviews.length} ${reviews.length === 1 ? 'note' : 'notes'}` : 'Sign in required'}
                 </span>
               </div>
 
-              {reviews.length === 0 ? (
+              {!user ? (
+                <div className="border-t border-b border-[#1F1D1B]/10 py-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <p className="text-sm text-[#6B655E] max-w-md">
+                    Sign in with Google to view verified buyer notes, ratings, and saved orders.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openLoginPrompt('Sign in with your Google account to view customer notes and reviews.')
+                    }
+                    className="self-start sm:self-auto text-[11px] font-medium uppercase tracking-[0.14em] text-[#7A232E] underline underline-offset-4 cursor-pointer whitespace-nowrap"
+                  >
+                    Sign in to view
+                  </button>
+                </div>
+              ) : reviews.length === 0 ? (
                 <div className="border-t border-b border-[#1F1D1B]/10 py-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <p className="text-sm text-[#6B655E] max-w-md">
                     Verified buyer reviews appear here as customers share how their bouquet arrived. Open any arrangement to leave the first note.
@@ -472,6 +511,9 @@ function StoreShell() {
                 </div>
               )}
             </section>
+
+            {/* Frequently Asked Questions Accordion */}
+            <FaqAccordion />
           </>
           )
         ) : activeTab === 'orders' ? (
@@ -531,6 +573,19 @@ function StoreShell() {
             </button>
             <button
               type="button"
+              onClick={() => {
+                setSelectedProductId(null);
+                setActiveTab('shop');
+                requestAnimationFrame(() => {
+                  document.getElementById('faq')?.scrollIntoView({behavior: 'smooth'});
+                });
+              }}
+              className="hover:text-[#1F1D1B] cursor-pointer"
+            >
+              FAQ
+            </button>
+            <button
+              type="button"
               onClick={() => handleTabChange('admin')}
               className="hover:text-[#1F1D1B] cursor-pointer"
             >
@@ -552,10 +607,15 @@ function StoreShell() {
       {/* Shopping Bag & Secure Checkout Drawer */}
       <CartCheckoutDrawer onOrderComplete={() => handleTabChange('orders')} />
 
-      {/* Toast Notifications */}
+      {/* Login Required Popup Modal */}
+      <LoginPromptModal onOpenAdminLogin={() => handleTabChange('admin')} />
+
+      {/* Toast Notifications (anchored high when bag drawer is open so totals stay unobstructed) */}
       <div
         aria-live="polite"
-        className="fixed bottom-[70px] md:bottom-5 right-4 z-50 flex flex-col gap-2 max-w-xs w-[calc(100vw-2rem)] pointer-events-none"
+        className={`fixed right-4 z-[60] flex flex-col gap-2 max-w-xs w-[calc(100vw-2rem)] pointer-events-none ${
+          isCartOpen ? 'top-4 sm:top-[72px]' : 'bottom-[70px] md:bottom-5'
+        }`}
       >
         {toasts.map((t) => (
           <div

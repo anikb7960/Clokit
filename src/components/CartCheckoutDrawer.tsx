@@ -28,6 +28,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
   const {
     user,
     signIn,
+    openLoginPrompt,
     cart,
     cartSubtotal,
     isCartOpen,
@@ -165,7 +166,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
     }
   }, [isCartOpen, cartInitialStep]);
 
-  if (!isCartOpen) return null;
+  if (!isCartOpen || !user) return null;
 
   const shippingFee =
     cart.length === 0 || cartSubtotal >= FREE_SHIPPING_THRESHOLD ? 0 : FLAT_SHIPPING_FEE;
@@ -783,7 +784,14 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
             {step === 'bag' ? (
               <button
                 type="button"
-                onClick={() => setStep('checkout')}
+                onClick={() => {
+                  if (!user) {
+                    setCartOpen(false);
+                    openLoginPrompt('Sign in with your Google account to continue to checkout.');
+                    return;
+                  }
+                  setStep('checkout');
+                }}
                 className="w-full min-h-[48px] rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
               >
                 Continue to Checkout
