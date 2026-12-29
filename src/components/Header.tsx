@@ -14,7 +14,6 @@ import type {ActiveTab, AdminSection} from '../types';
 interface HeaderProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
-  hasSession?: boolean;
   adminSection?: AdminSection;
   onAdminSectionChange?: (section: AdminSection) => void;
 }
@@ -22,13 +21,21 @@ interface HeaderProps {
 export function Header({
   activeTab,
   onTabChange,
-  hasSession,
   adminSection = 'overview',
   onAdminSectionChange,
 }: HeaderProps) {
-  const {cartCount, setCartOpen, wishlistIds, user, products, adminOrders, reviews} = useStore();
-  const isSignedIn = Boolean(user || hasSession);
-  const isAdminMobileNav = Boolean(hasSession && onAdminSectionChange);
+  const {
+    cartCount,
+    setCartOpen,
+    wishlistIds,
+    user,
+    isPasswordAdmin,
+    products,
+    adminOrders,
+    reviews,
+  } = useStore();
+  const isSignedIn = Boolean(user);
+  const isAdminMobileNav = Boolean(isPasswordAdmin && onAdminSectionChange);
   const wishlistCount = user ? wishlistIds.length : 0;
 
   const navItems: {id: ActiveTab; label: string; badge?: number}[] = [

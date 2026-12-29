@@ -1,5 +1,7 @@
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   CreditCard,
   Flower2,
   Heart,
@@ -39,6 +41,7 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
     catalogIsPreview,
     wishlistIds,
     toggleWishlist,
+    getProductGallery,
   } = useStore();
 
   const [quantity, setQuantity] = useState(1);
@@ -47,17 +50,43 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [reviewError, setReviewError] = useState('');
+  const [galleryImages, setGalleryImages] = useState<string[]>([product.imageUrl]);
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     setQuantity(1);
     setGiftNote('');
     setRating(5);
     setComment('');
     setReviewError('');
+    setGalleryImages([product.imageUrl]);
+    setActiveImageIdx(0);
     setImgError(false);
     window.scrollTo({top: 0, behavior: 'smooth'});
-  }, [product.id]);
+
+    void getProductGallery(product.id).then((urls) => {
+      if (cancelled) return;
+      if (urls.length > 0) {
+        setGalleryImages(urls);
+        setActiveImageIdx(0);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [product.id, product.imageUrl, getProductGallery]);
+
+  const currentImageUrl = galleryImages[activeImageIdx] || product.imageUrl;
+  const hasGallery = galleryImages.length > 1;
+
+  const selectImage = (idx: number) => {
+    const next = (idx + galleryImages.length) % galleryImages.length;
+    setActiveImageIdx(next);
+    setImgError(false);
+  };
 
   const isWishlisted = wishlistIds.includes(product.id);
   const productReviews = reviews.filter((r) => r.productId === product.id);
@@ -151,49 +180,115 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
 
       {/* Main layout: compact edge-to-edge photo on mobile, sticky 2-column gallery on desktop */}
       <div className="grid grid-cols-1 lg:grid-cols-12 lg:gap-12 lg:px-10 lg:py-10">
-        {/* Product Photo */}
+        {/* Product Photo Gallery */}
         <div className="lg:col-span-6">
-          <div className="relative aspect-square max-h-[340px] sm:aspect-[4/3] sm:max-h-[420px] lg:aspect-[4/5] lg:max-h-none w-full bg-[#F3F1ED] overflow-hidden lg:sticky lg:top-24 border-b lg:border border-[#1F1D1B]/10">
-            {!imgError ? (
-              <img
-                src={product.imageUrl}
-                alt={product.name}
-                referrerPolicy="no-referrer"
-                onError={() => setImgError(true)}
-                className="w-full h-full object-cover object-center"
-              />
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-8 text-[#6B655E]">
-                <Flower2 className="w-12 h-12 stroke-1 mb-2" />
-                <span>{product.name}</span>
+          <div className="lg:sticky lg:top-24 space-y-2.5">
+            <div className="relative aspect-square max-h-[340px] sm:aspect-[4/3] sm:max-h-[420px] lg:aspect-[4/5] lg:max-h-none w-full bg-[#F3F1ED] overflow-hidden border-b lg:border border-[#1F1D1B]/10">
+              {!imgError ? (
+                <img
+                  src={currentImageUrl}
+                  alt={`${product.name}${hasGallery ? ` — photo ${activeImageIdx + 1} of ${galleryImages.length}` : ''}`}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgError(true)}
+                  className="w-full h-full object-cover object-center"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center p-8 text-[#6B655E]">
+                  <Flower2 className="w-12 h-12 stroke-1 mb-2" />
+                  <span>{product.name}</span>
+                </div>
+              )}
+
+              {/* Floating white back arrow on mobile photo corner */}
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label="Back to shop"
+                className="lg:hidden absolute top-3 left-3 w-9 h-9 flex items-center justify-center bg-white/95 border border-[#1F1D1B]/10 text-[#1F1D1B] active:scale-95 transition-transform cursor-pointer"
+              >
+                <ArrowLeft className="w-[18px] h-[18px]" strokeWidth={1.6} />
+              </button>
+
+              {/* Floating white heart on mobile photo corner */}
+              <button
+                type="button"
+                onClick={() => toggleWishlist(product.id)}
+                aria-label={isWishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
+                aria-pressed={isWishlisted}
+                className="lg:hidden absolute top-3 right-3 w-9 h-9 flex items-center justify-center bg-white/95 border border-[#1F1D1B]/10 text-[#1F1D1B] active:scale-95 transition-transform cursor-pointer"
+              >
+                <Heart
+                  className={`w-[18px] h-[18px] ${
+                    isWishlisted ? 'fill-[#7A232E] text-[#7A232E]' : 'text-[#1F1D1B]'
+                  }`}
+                  strokeWidth={1.6}
+                />
+              </button>
+
+              {/* Gallery Prev / Next Arrows */}
+              {hasGallery ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => selectImage(activeImageIdx - 1)}
+                    aria-label="Previous photo"
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-white/90 hover:bg-white border border-[#1F1D1B]/15 text-[#1F1D1B] active:scale-95 transition-all cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" strokeWidth={1.7} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectImage(activeImageIdx + 1)}
+                    aria-label="Next photo"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center bg-white/90 hover:bg-white border border-[#1F1D1B]/15 text-[#1F1D1B] active:scale-95 transition-all cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" strokeWidth={1.7} />
+                  </button>
+
+                  {/* Indicator Dots */}
+                  <div className="sm:hidden absolute bottom-2.5 inset-x-0 flex items-center justify-center gap-1.5 pointer-events-none">
+                    {galleryImages.map((_, idx) => (
+                      <span
+                        key={idx}
+                        aria-hidden="true"
+                        className={`h-1.5 transition-all ${
+                          idx === activeImageIdx
+                            ? 'w-4 bg-[#7A232E]'
+                            : 'w-1.5 bg-white/85 border border-[#1F1D1B]/20'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </div>
+
+            {/* Thumbnail Strip */}
+            {hasGallery ? (
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar px-4 sm:px-6 lg:px-0">
+                {galleryImages.map((src, idx) => (
+                  <button
+                    key={`${idx}-${src.slice(0, 28)}`}
+                    type="button"
+                    onClick={() => selectImage(idx)}
+                    aria-label={`View photo ${idx + 1}`}
+                    aria-current={idx === activeImageIdx ? 'true' : undefined}
+                    className={`relative w-14 h-[70px] sm:w-16 sm:h-20 shrink-0 bg-[#F3F1ED] border overflow-hidden transition-opacity cursor-pointer ${
+                      idx === activeImageIdx
+                        ? 'border-[#7A232E] opacity-100'
+                        : 'border-[#1F1D1B]/15 opacity-65 hover:opacity-100'
+                    }`}
+                  >
+                    <img
+                      src={src}
+                      alt={`${product.name} thumbnail ${idx + 1}`}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-center"
+                    />
+                  </button>
+                ))}
               </div>
-            )}
-
-            {/* Floating white back arrow on mobile photo corner */}
-            <button
-              type="button"
-              onClick={onBack}
-              aria-label="Back to shop"
-              className="lg:hidden absolute top-3 left-3 w-9 h-9 flex items-center justify-center bg-white/95 border border-[#1F1D1B]/10 text-[#1F1D1B] active:scale-95 transition-transform cursor-pointer"
-            >
-              <ArrowLeft className="w-[18px] h-[18px]" strokeWidth={1.6} />
-            </button>
-
-            {/* Floating white heart on mobile photo corner */}
-            <button
-              type="button"
-              onClick={() => toggleWishlist(product.id)}
-              aria-label={isWishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
-              aria-pressed={isWishlisted}
-              className="lg:hidden absolute top-3 right-3 w-9 h-9 flex items-center justify-center bg-white/95 border border-[#1F1D1B]/10 text-[#1F1D1B] active:scale-95 transition-transform cursor-pointer"
-            >
-              <Heart
-                className={`w-[18px] h-[18px] ${
-                  isWishlisted ? 'fill-[#7A232E] text-[#7A232E]' : 'text-[#1F1D1B]'
-                }`}
-                strokeWidth={1.6}
-              />
-            </button>
+            ) : null}
           </div>
         </div>
 

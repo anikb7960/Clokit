@@ -1,5 +1,7 @@
 import {
   onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut as firebaseSignOut,
   type User,
@@ -34,6 +36,7 @@ import {STARTER_PRODUCTS} from '../data/catalog';
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  BOOTSTRAPPED_ADMIN_UIDS,
   db,
   googleProvider,
   handleFirestoreError,
@@ -51,10 +54,12 @@ import {
   type PaymentStatus,
   type Product,
   type ProductCategory,
+  type ProductImage,
   type Review,
   type SavedAddress,
   type UserNotification,
 } from '../types';
+import {isValidImageSrc, shrinkCoverImageIfNeeded} from '../utils/imageCompress';
 
 export interface ToastMessage {
   id: string;
@@ -99,8 +104,24 @@ interface ProductInput {
   isFlashSale: boolean;
   stock: number;
   imageUrl: string;
+  galleryUrls?: string[];
   tag: string;
   active: boolean;
+}
+
+export interface AdminMember {
+  uid: string;
+  email: string;
+  displayName: string;
+  createdAt?: unknown;
+}
+
+export interface EmailAdminSignInResult {
+  ok: boolean;
+  error?: string;
+  errorCode?: string;
+  unauthorizedUid?: string;
+  unauthorizedEmail?: string;
 }
 
 interface StoreContextValue {
@@ -108,7 +129,10 @@ interface StoreContextValue {
   user: User | null;
   authReady: boolean;
   isAdmin: boolean;
+  isPasswordAdmin: boolean;
   signIn: () => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<EmailAdminSignInResult>;
+  sendAdminPasswordReset: (email: string) => Promise<{ok: boolean; message: string}>;
   signOut: () => Promise<void>;
   authError: string;
   authErrorCode: string;
@@ -166,6 +190,7 @@ interface StoreContextValue {
   publishStarterCatalog: () => Promise<void>;
   saveProduct: (input: ProductInput) => Promise<void>;
   deleteProduct: (productId: string) => Promise<void>;
+  getProductGallery: (productId: string) => Promise<string[]>;
   updateOrderStatus: (
     order: Order,
     status: OrderStatus,
@@ -179,6 +204,9 @@ interface StoreContextValue {
     promoCode?: string,
   ) => Promise<void>;
   deleteBroadcast: (broadcastId: string) => Promise<void>;
+  adminMembers: AdminMember[];
+  addAdminMember: (uid: string, email: string, displayName: string) => Promise<void>;
+  removeAdminMember: (uid: string) => Promise<void>;
   refreshPublicCatalog: () => Promise<void>;
 }
 
@@ -233,6 +261,7 @@ export function StoreProvider({children}: {children: ReactNode}) {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminMembers, setAdminMembers] = useState<AdminMember[]>([]);
 
   const [firestoreProducts, setFirestoreProducts] = useState<Product[]>([]);
   const [productsLoading, setProductsLoading] = useState(true);
@@ -251,6 +280,7 @@ export function StoreProvider({children}: {children: ReactNode}) {
   const [authErrorCode, setAuthErrorCode] = useState('');
   const pendingActionRef = useRef<(() => void) | null>(null);
   const hydratedUidRef = useRef<string | null>(null);
+  const emailAuthInFlightRef = useRef(false);
 
   const clearAuthError = useCallback(() => {
     setAuthError('');
@@ -425,6 +455,7 @@ export function StoreProvider({children}: {children: ReactNode}) {
         setAdminOrders([]);
         setUserNotifications([]);
         setSavedAddresses([]);
+        setAdminMembers([]);
         knownBroadcastIds.current = null;
         knownNotifIds.current = null;
         setAuthReady(true);
@@ -465,7 +496,8 @@ export function StoreProvider({children}: {children: ReactNode}) {
       }
 
       const isBootstrapped =
-        Boolean(nextUser.emailVerified) && nextUser.email === BOOTSTRAPPED_ADMIN_EMAIL;
+        (Boolean(nextUser.emailVerified) && nextUser.email === BOOTSTRAPPED_ADMIN_EMAIL) ||
+        BOOTSTRAPPED_ADMIN_UIDS.includes(nextUser.uid);
       let adminFlag = isBootstrapped;
 
       if (!adminFlag) {
@@ -474,6 +506,19 @@ export function StoreProvider({children}: {children: ReactNode}) {
           adminFlag = adminDoc.exists();
         } catch {
           adminFlag = false;
+        }
+      }
+
+      // If an email/password sign-in flow is verifying role right now, let it handle rejection cleanly
+      if (!emailAuthInFlightRef.current) {
+        const isPasswordOnly =
+          nextUser.providerData.some((p) => p.providerId === 'password') &&
+          !nextUser.providerData.some((p) => p.providerId === 'google.com');
+        if (isPasswordOnly && !adminFlag) {
+          setIsAdmin(false);
+          await firebaseSignOut(auth);
+          setAuthReady(true);
+          return;
         }
       }
       setIsAdmin(adminFlag);
@@ -703,6 +748,26 @@ export function StoreProvider({children}: {children: ReactNode}) {
     return unsubscribe;
   }, [authReady, uid, isAdmin]);
 
+  // Admin members roster (only loaded for authorized admins)
+  useEffect(() => {
+    if (!authReady || !uid || !isAdmin) {
+      setAdminMembers([]);
+      return;
+    }
+    const mq = query(collection(db, 'admins'), limit(25));
+    const unsubscribe = onSnapshot(
+      mq,
+      (snapshot) => {
+        setAdminMembers(snapshot.docs.map((d) => d.data() as AdminMember));
+      },
+      (error) => {
+        if (isTransientOfflineError(error)) return;
+        console.warn('Admin roster listener error:', error);
+      },
+    );
+    return unsubscribe;
+  }, [authReady, uid, isAdmin]);
+
   // Compute live ratings on products from the reviews collection
   const catalogIsPreview = firestoreProducts.length === 0;
   const products = useMemo<Product[]>(() => {
@@ -764,6 +829,124 @@ export function StoreProvider({children}: {children: ReactNode}) {
       pushToast('Sign-in failed', friendly, 'error');
     }
   }, [pushToast]);
+
+  const signInWithEmail = useCallback(
+    async (rawEmail: string, password: string): Promise<EmailAdminSignInResult> => {
+      const cleanEmail = rawEmail.trim();
+      if (!cleanEmail || !password) {
+        return {ok: false, error: 'Enter both admin email and password.'};
+      }
+      emailAuthInFlightRef.current = true;
+      try {
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        const isBootstrapped =
+          (Boolean(cred.user.emailVerified) && cred.user.email === BOOTSTRAPPED_ADMIN_EMAIL) ||
+          BOOTSTRAPPED_ADMIN_UIDS.includes(cred.user.uid);
+        let adminFlag = isBootstrapped;
+        if (!adminFlag) {
+          try {
+            const adminDoc = await getDoc(doc(db, 'admins', cred.user.uid));
+            adminFlag = adminDoc.exists();
+          } catch {
+            adminFlag = false;
+          }
+        }
+        if (!adminFlag) {
+          const deniedUid = cred.user.uid;
+          const deniedEmail = cred.user.email || cleanEmail;
+          await firebaseSignOut(auth);
+          setIsAdmin(false);
+          return {
+            ok: false,
+            unauthorizedUid: deniedUid,
+            unauthorizedEmail: deniedEmail,
+            error: `This email (${deniedEmail}) is not authorized as an admin yet.`,
+          };
+        }
+        setIsAdmin(true);
+        pushToast('Admin signed in', `Welcome, ${cred.user.email || cleanEmail}.`, 'success');
+        return {ok: true};
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as {code?: unknown}).code || '')
+            : '';
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        let friendly = 'Admin sign-in failed. Please check your email and password.';
+
+        if (code === 'auth/operation-not-allowed') {
+          friendly =
+            'Email/Password sign-in is not enabled yet. Open Firebase Console → Authentication → Sign-in method and enable Email/Password.';
+        } else if (
+          code === 'auth/invalid-credential' ||
+          code === 'auth/wrong-password' ||
+          code === 'auth/user-not-found'
+        ) {
+          friendly = 'Invalid admin email or password.';
+        } else if (code === 'auth/invalid-email') {
+          friendly = 'Please enter a valid email address.';
+        } else if (code === 'auth/too-many-requests') {
+          friendly = 'Too many failed attempts. Please wait a few minutes and try again.';
+        } else if (code === 'auth/user-disabled') {
+          friendly = 'This admin account has been disabled in Firebase Authentication.';
+        } else if (code === 'auth/unauthorized-domain') {
+          friendly = host
+            ? `This domain (${host}) is not authorized in Firebase Authentication → Settings → Authorized domains.`
+            : 'This domain is not authorized in Firebase Authentication.';
+        } else if (code === 'auth/network-request-failed') {
+          friendly = 'Network error while signing in. Check your connection and try again.';
+        }
+        return {ok: false, error: friendly, errorCode: code};
+      } finally {
+        emailAuthInFlightRef.current = false;
+      }
+    },
+    [pushToast],
+  );
+
+  const sendAdminPasswordReset = useCallback(
+    async (rawEmail: string): Promise<{ok: boolean; message: string}> => {
+      const cleanEmail = rawEmail.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return {ok: false, message: 'Enter your admin email address first.'};
+      }
+      try {
+        await sendPasswordResetEmail(auth, cleanEmail);
+        pushToast('Reset link sent', `Check ${cleanEmail} for a password reset email.`, 'success');
+        return {
+          ok: true,
+          message: `Password reset email sent to ${cleanEmail}. Check your inbox (and spam folder).`,
+        };
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as {code?: unknown}).code || '')
+            : '';
+        if (code === 'auth/invalid-email') {
+          return {ok: false, message: 'Please enter a valid email address.'};
+        }
+        if (code === 'auth/too-many-requests') {
+          return {ok: false, message: 'Too many requests. Please wait a few minutes and try again.'};
+        }
+        return {
+          ok: false,
+          message: 'Could not send reset email. Make sure this email exists in Firebase Authentication → Users.',
+        };
+      }
+    },
+    [pushToast],
+  );
+
+  const isPasswordAdmin = useMemo(
+    () =>
+      Boolean(
+        user &&
+          isAdmin &&
+          user.providerData.some((p) => p.providerId === 'password') &&
+          !user.providerData.some((p) => p.providerId === 'google.com'),
+      ),
+    [user, isAdmin],
+  );
 
   const signOut = useCallback(async () => {
     setAuthError('');
@@ -1096,11 +1279,48 @@ export function StoreProvider({children}: {children: ReactNode}) {
     }
   }, [isAdmin, pushToast, refreshPublicCatalog]);
 
+  const getProductGallery = useCallback(async (productId: string): Promise<string[]> => {
+    try {
+      const gq = query(
+        collection(db, 'products', productId, 'gallery'),
+        orderBy('sortOrder', 'asc'),
+        limit(LIMITS.GALLERY_MAX_IMAGES),
+      );
+      const snap = await getDocs(gq);
+      return snap.docs
+        .map((d) => (d.data() as ProductImage).url)
+        .filter((u) => typeof u === 'string' && isValidImageSrc(u));
+    } catch {
+      return [];
+    }
+  }, []);
+
   const saveProduct = useCallback(
     async (input: ProductInput) => {
       if (!isAdmin) throw new Error('Admin access required.');
       const id = input.id && input.id.trim() ? input.id.trim() : makeSafeId('bouquet');
       const existing = firestoreProducts.find((p) => p.id === id);
+
+      const rawList = (
+        input.galleryUrls && input.galleryUrls.length > 0 ? input.galleryUrls : [input.imageUrl]
+      )
+        .map((u) => u.trim())
+        .filter((u) => u.length > 0)
+        .slice(0, LIMITS.GALLERY_MAX_IMAGES);
+
+      if (rawList.length === 0) {
+        throw new Error('Add at least one product photo.');
+      }
+      for (const u of rawList) {
+        if (!isValidImageSrc(u)) {
+          throw new Error('Product photos must be uploaded images or valid https:// links.');
+        }
+        if (u.length > LIMITS.GALLERY_URL_MAX) {
+          throw new Error('One of the photos is too large. Please upload a smaller image.');
+        }
+      }
+
+      const coverUrl = await shrinkCoverImageIfNeeded(rawList[0], LIMITS.IMAGE_URL_MAX - 10000);
 
       const basePayload = {
         id,
@@ -1113,7 +1333,7 @@ export function StoreProvider({children}: {children: ReactNode}) {
         flashSalePrice: Number(input.isFlashSale ? input.flashSalePrice : input.price),
         isFlashSale: Boolean(input.isFlashSale),
         stock: Math.max(0, Math.round(input.stock)),
-        imageUrl: input.imageUrl.trim().slice(0, LIMITS.IMAGE_URL_MAX),
+        imageUrl: coverUrl,
         tag: input.tag.trim().slice(0, LIMITS.TAG_MAX),
         active: Boolean(input.active),
         ratingAvg: existing?.ratingAvg ?? 0,
@@ -1137,15 +1357,35 @@ export function StoreProvider({children}: {children: ReactNode}) {
             active: basePayload.active,
             updatedAt: serverTimestamp(),
           });
-          pushToast('Product updated', basePayload.name, 'success');
         } else {
           await setDoc(doc(db, 'products', id), {
             ...basePayload,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-          pushToast('Product created', basePayload.name, 'success');
         }
+
+        // Sync up to 5 ordered gallery slots cleanly
+        const galleryBatch = writeBatch(db);
+        rawList.forEach((url, idx) => {
+          const slotId = `img-${idx}`;
+          galleryBatch.set(doc(db, 'products', id, 'gallery', slotId), {
+            id: slotId,
+            url,
+            sortOrder: idx,
+            createdAt: serverTimestamp(),
+          });
+        });
+        for (let idx = rawList.length; idx < LIMITS.GALLERY_MAX_IMAGES; idx += 1) {
+          galleryBatch.delete(doc(db, 'products', id, 'gallery', `img-${idx}`));
+        }
+        await galleryBatch.commit();
+
+        pushToast(
+          existing ? 'Product updated' : 'Product created',
+          basePayload.name,
+          'success',
+        );
         await refreshPublicCatalog();
       } catch (err) {
         handleFirestoreError(
@@ -1162,6 +1402,11 @@ export function StoreProvider({children}: {children: ReactNode}) {
     async (productId: string) => {
       if (!isAdmin) return;
       try {
+        const galleryBatch = writeBatch(db);
+        for (let idx = 0; idx < LIMITS.GALLERY_MAX_IMAGES; idx += 1) {
+          galleryBatch.delete(doc(db, 'products', productId, 'gallery', `img-${idx}`));
+        }
+        await galleryBatch.commit().catch(() => {});
         await deleteDoc(doc(db, 'products', productId));
         pushToast('Product deleted', 'Removed from catalog.', 'info');
         await refreshPublicCatalog();
@@ -1365,12 +1610,58 @@ export function StoreProvider({children}: {children: ReactNode}) {
     [pushToast],
   );
 
+  const addAdminMember = useCallback(
+    async (rawUid: string, rawEmail: string, rawDisplayName: string) => {
+      if (!isAdmin) throw new Error('Admin access required.');
+      const cleanUid = rawUid.trim();
+      const cleanEmail = rawEmail.trim().slice(0, 200);
+      const cleanName = (rawDisplayName.trim() || cleanEmail.split('@')[0] || 'Admin').slice(
+        0,
+        LIMITS.NAME_MAX,
+      );
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) {
+        throw new Error('Enter a valid Firebase User UID (letters, numbers, - or _).');
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        throw new Error('Enter a valid admin email address.');
+      }
+      try {
+        await setDoc(doc(db, 'admins', cleanUid), {
+          uid: cleanUid,
+          email: cleanEmail,
+          displayName: cleanName,
+          createdAt: serverTimestamp(),
+        });
+        pushToast('Admin added', `${cleanEmail} can now sign in to Studio Admin.`, 'success');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `admins/${cleanUid}`);
+      }
+    },
+    [isAdmin, pushToast],
+  );
+
+  const removeAdminMember = useCallback(
+    async (memberUid: string) => {
+      if (!isAdmin) return;
+      try {
+        await deleteDoc(doc(db, 'admins', memberUid));
+        pushToast('Admin removed', 'Access revoked.', 'info');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `admins/${memberUid}`);
+      }
+    },
+    [isAdmin, pushToast],
+  );
+
   const value = useMemo<StoreContextValue>(
     () => ({
       user,
       authReady,
       isAdmin,
+      isPasswordAdmin,
       signIn,
+      signInWithEmail,
+      sendAdminPasswordReset,
       signOut,
       authError,
       authErrorCode,
@@ -1418,16 +1709,23 @@ export function StoreProvider({children}: {children: ReactNode}) {
       publishStarterCatalog,
       saveProduct,
       deleteProduct,
+      getProductGallery,
       updateOrderStatus,
       sendBroadcast,
       deleteBroadcast,
+      adminMembers,
+      addAdminMember,
+      removeAdminMember,
       refreshPublicCatalog,
     }),
     [
       user,
       authReady,
       isAdmin,
+      isPasswordAdmin,
       signIn,
+      signInWithEmail,
+      sendAdminPasswordReset,
       signOut,
       authError,
       authErrorCode,
@@ -1475,9 +1773,13 @@ export function StoreProvider({children}: {children: ReactNode}) {
       publishStarterCatalog,
       saveProduct,
       deleteProduct,
+      getProductGallery,
       updateOrderStatus,
       sendBroadcast,
       deleteBroadcast,
+      adminMembers,
+      addAdminMember,
+      removeAdminMember,
       refreshPublicCatalog,
     ],
   );

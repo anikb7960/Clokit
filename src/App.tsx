@@ -6,7 +6,7 @@ import {ErrorBoundary} from './components/ErrorBoundary';
 import {FaqAccordion} from './components/FaqAccordion';
 import {Header} from './components/Header';
 import {LoginPromptModal} from './components/LoginPromptModal';
-import {LoginView, type AdminSessionState} from './components/LoginView';
+import {LoginView} from './components/LoginView';
 import {OrdersView} from './components/OrdersView';
 import {ProductCard} from './components/ProductCard';
 import {ProductDetailPage} from './components/ProductDetailPage';
@@ -49,7 +49,6 @@ function StoreShell() {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
-  const [adminSession, setAdminSession] = useState<AdminSessionState | null>(null);
   const [adminSection, setAdminSection] = useState<AdminSection>('overview');
   const [orderTrackQuery, setOrderTrackQuery] = useState('');
 
@@ -130,7 +129,6 @@ function StoreShell() {
       <Header
         activeTab={activeTab}
         onTabChange={handleTabChange}
-        hasSession={Boolean(adminSession)}
         adminSection={adminSection}
         onAdminSectionChange={(sec) => {
           setAdminSection(sec);
@@ -550,11 +548,6 @@ function StoreShell() {
           <AlertsView onGoOrders={() => handleTabChange('orders')} />
         ) : (
           <LoginView
-            adminSession={adminSession}
-            onAdminSessionChange={(next) => {
-              setAdminSession(next);
-              if (!next) setAdminSection('overview');
-            }}
             adminSection={adminSection}
             onAdminSectionChange={(sec) => {
               setAdminSection(sec);

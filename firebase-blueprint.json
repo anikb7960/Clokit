@@ -42,7 +42,7 @@
         "flashSalePrice": { "type": "number" },
         "isFlashSale": { "type": "boolean" },
         "stock": { "type": "integer" },
-        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "imageUrl": { "type": "string", "minLength": 1, "maxLength": 180000 },
         "tag": { "type": "string", "maxLength": 40 },
         "active": { "type": "boolean" },
         "ratingAvg": { "type": "number" },
@@ -51,6 +51,18 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "category", "description", "price", "isFlashSale", "stock", "imageUrl", "active", "ratingAvg", "reviewCount", "createdAt", "updatedAt"]
+    },
+    "ProductImage": {
+      "title": "ProductImage",
+      "description": "Gallery image for a handmade bouquet (up to 5 photos per product).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "url": { "type": "string", "minLength": 1, "maxLength": 250000 },
+        "sortOrder": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "url", "sortOrder", "createdAt"]
     },
     "Review": {
       "title": "Review",
@@ -165,6 +177,10 @@
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
       "description": "Publicly readable catalog of handmade artificial flower bouquets."
+    },
+    "/products/{productId}/gallery/{imageId}": {
+      "schema": { "$ref": "#/entities/ProductImage" },
+      "description": "Publicly readable multi-image gallery photos (up to 5 per bouquet)."
     },
     "/reviews/{reviewId}": {
       "schema": { "$ref": "#/entities/Review" },

@@ -4,8 +4,8 @@ export const BRAND_NAME = 'Clockit';
 export const BRAND_LOGO = '/assets/aistudio/957150399_2282131346049297_3725831861882254484_n_21c94abf.jpg';
 
 export const STUDIO_IMAGES = {
-  sunflower: '/assets/aistudio/WhatsApp_Image_2026-12-27_at_9.26.20_PM_dbf5abb9.jpeg',
-  blueVelvet: '/assets/aistudio/WhatsApp_Image_2026-12-27_at_9.26.20_PM__1__8e857240.jpeg',
+  sunflower: '/assets/aistudio/WhatsApp_Image_2026-12-27_at_9.26.20_PM__1__8e857240.jpeg',
+  blueVelvet: '/assets/aistudio/WhatsApp_Image_2026-12-27_at_9.26.20_PM_dbf5abb9.jpeg',
 } as const;
 
 export const STUDIO_IMAGE_OPTIONS = [

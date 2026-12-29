@@ -18,14 +18,7 @@ import type {AdminSection} from '../types';
 import {AdminPanel} from './AdminPanel';
 import {GoogleSignInButton} from './GoogleSignInButton';
 
-export interface AdminSessionState {
-  token: string;
-  username: string;
-}
-
 interface LoginViewProps {
-  adminSession: AdminSessionState | null;
-  onAdminSessionChange: (session: AdminSessionState | null) => void;
   adminSection?: AdminSection;
   onAdminSectionChange?: (section: AdminSection) => void;
   onNavigateOrders: () => void;
@@ -34,8 +27,6 @@ interface LoginViewProps {
 }
 
 export function LoginView({
-  adminSession,
-  onAdminSessionChange,
   adminSection,
   onAdminSectionChange,
   onNavigateOrders,
@@ -45,7 +36,10 @@ export function LoginView({
   const {
     user,
     authReady,
+    isPasswordAdmin,
     signIn,
+    signInWithEmail,
+    sendAdminPasswordReset,
     signOut,
     authError,
     authErrorCode,
@@ -57,67 +51,29 @@ export function LoginView({
   } = useStore();
 
   const [mode, setMode] = useState<'user' | 'admin'>('user');
-  const [username, setUsername] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [needsSetup, setNeedsSetup] = useState(false);
-  const [serverlessUnconfigured, setServerlessUnconfigured] = useState(false);
-  const [statusLoading, setStatusLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetNotice, setResetNotice] = useState<{ok: boolean; message: string} | null>(null);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
+  const [unauthorizedInfo, setUnauthorizedInfo] = useState<{uid: string; email: string} | null>(
+    null,
+  );
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [user?.photoURL]);
 
-  useEffect(() => {
-    let active = true;
-    fetch('/api/admin-auth/status')
-      .then(async (r) => {
-        const isJson = r.headers.get('content-type')?.includes('application/json');
-        if (!isJson || !r.ok) return null;
-        return (await r.json()) as {
-          envConfigured?: boolean;
-          needsSetup?: boolean;
-          serverless?: boolean;
-        };
-      })
-      .then((data) => {
-        if (!active || !data) return;
-        setNeedsSetup(Boolean(data.needsSetup));
-        setServerlessUnconfigured(Boolean(data.serverless && !data.envConfigured));
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setStatusLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleAdminLogout = async () => {
-    if (adminSession?.token) {
-      await fetch('/api/admin-auth/logout', {
-        method: 'POST',
-        headers: {Authorization: `Bearer ${adminSession.token}`},
-      }).catch(() => {});
-    }
-    onAdminSessionChange(null);
-    setPassword('');
-    setConfirmPassword('');
-    pushToast('Signed out', 'Admin session ended.', 'info');
-  };
-
-  // STRICT SEPARATION: Admin Panel only opens after server-verified Admin username + password login.
-  // Signing in with Google ALWAYS lands on the Customer Account Panel (never Studio Admin).
-  if (adminSession) {
+  // STRICT SEPARATION:
+  // - Admin Email/Password login ALWAYS opens Studio Admin with full live Firestore access.
+  // - Google sign-in ALWAYS opens the Customer Account panel (never Studio Admin).
+  if (isPasswordAdmin) {
     return (
       <AdminPanel
-        adminSessionUsername={adminSession.username}
-        onAdminLogout={() => void handleAdminLogout()}
         activeSection={adminSection}
         onSectionChange={onAdminSectionChange}
       />
@@ -127,67 +83,46 @@ export function LoginView({
   const handleAdminSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
+    setErrorCode('');
+    setResetNotice(null);
+    setUnauthorizedInfo(null);
 
-    const cleanUser = username.trim();
-    if (!cleanUser || !password) {
-      setError('Please enter both username and password.');
+    const cleanEmail = adminEmail.trim();
+    if (!cleanEmail || !password) {
+      setError('Please enter both admin email and password.');
       return;
-    }
-
-    if (needsSetup) {
-      if (password.length < 8) {
-        setError('Admin password must be at least 8 characters long.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        setError('Passwords do not match.');
-        return;
-      }
     }
 
     setSubmitting(true);
     try {
-      const endpoint = needsSetup ? '/api/admin-auth/setup' : '/api/admin-auth/login';
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({username: cleanUser, password}),
-      });
-      const isJson = res.headers.get('content-type')?.includes('application/json');
-      if (!isJson) {
-        setError(
-          'Admin auth API route was not found on this deployment. Push the latest /api and vercel.json files to Vercel and redeploy.',
-        );
+      const result = await signInWithEmail(cleanEmail, password);
+      if (!result.ok) {
+        setError(result.error || 'Admin sign-in failed. Please check your credentials.');
+        setErrorCode(result.errorCode || '');
+        if (result.unauthorizedUid && result.unauthorizedEmail) {
+          setUnauthorizedInfo({
+            uid: result.unauthorizedUid,
+            email: result.unauthorizedEmail,
+          });
+        }
         return;
       }
-      const data = (await res.json()) as {
-        token?: string;
-        username?: string;
-        error?: string;
-        needsSetup?: boolean;
-        serverlessUnconfigured?: boolean;
-      };
-
-      if (!res.ok || !data.token || !data.username) {
-        if (data.needsSetup) setNeedsSetup(true);
-        if (data.serverlessUnconfigured) setServerlessUnconfigured(true);
-        setError(data.error || 'Admin sign-in failed. Please check your credentials.');
-        return;
-      }
-
-      setNeedsSetup(false);
       setPassword('');
-      setConfirmPassword('');
-      onAdminSessionChange({token: data.token, username: data.username});
-      pushToast(
-        needsSetup ? 'Admin account created' : 'Admin signed in',
-        `Welcome, ${data.username}.`,
-        'success',
-      );
-    } catch {
-      setError('Unable to reach the authentication server. Please try again.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setError('');
+    setErrorCode('');
+    setResetNotice(null);
+    setResetting(true);
+    try {
+      const result = await sendAdminPasswordReset(adminEmail);
+      setResetNotice(result);
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -202,7 +137,7 @@ export function LoginView({
   const inputCls =
     'w-full min-h-[44px] px-3.5 rounded-none bg-white border border-[#E6E1D9] text-base sm:text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]';
 
-  // Dedicated Customer Account Panel when signed in via Google (Admin panel & tab completely hidden)
+  // Dedicated Customer Account Panel when signed in via Google (Admin panel completely separated)
   if (user) {
     const displayName = user.displayName?.trim() || 'Customer';
     const email = user.email?.trim() || '';
@@ -396,7 +331,7 @@ export function LoginView({
           Account Login
         </h1>
         <p className="mt-1.5 sm:mt-2 text-[13px] sm:text-sm text-[#6B655E] leading-snug max-w-[280px] sm:max-w-sm mx-auto">
-          Customers sign in with Google. Admins sign in with username and password.
+          Customers sign in with Google. Admins sign in with email and password.
         </p>
       </div>
 
@@ -414,6 +349,8 @@ export function LoginView({
             onClick={() => {
               setMode('user');
               setError('');
+              setErrorCode('');
+              setUnauthorizedInfo(null);
               clearAuthError();
             }}
             className={`relative pb-3 text-[11px] font-medium uppercase tracking-[0.14em] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
@@ -437,6 +374,8 @@ export function LoginView({
             onClick={() => {
               setMode('admin');
               setError('');
+              setErrorCode('');
+              setUnauthorizedInfo(null);
               clearAuthError();
             }}
             className={`relative pb-3 text-[11px] font-medium uppercase tracking-[0.14em] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
@@ -456,185 +395,204 @@ export function LoginView({
 
         {mode === 'user' ? (
           <div className="space-y-4 sm:space-y-5 text-center">
-              <User className="hidden sm:block w-9 h-9 text-[#B8B1A8] stroke-1 mx-auto" />
-              <div>
-                <h2 className="font-serif text-[22px] sm:text-2xl font-medium text-[#1F1D1B]">
-                  Customer Sign In
-                </h2>
-                <p className="mt-1 sm:mt-1.5 text-[13px] sm:text-sm text-[#6B655E] leading-relaxed">
-                  Use your Google account to place orders, track deliveries, save receipts, and write bouquet reviews.
-                </p>
-              </div>
-
-              <GoogleSignInButton onClick={() => void signIn()} />
-
-              {authError ? (
-                <div
-                  role="alert"
-                  className="text-left bg-[#7A232E]/[0.05] border border-[#7A232E]/25 p-3.5 space-y-2"
-                >
-                  <p className="text-xs text-[#7A232E] leading-relaxed">{authError}</p>
-                  {authErrorCode === 'auth/unauthorized-domain' && typeof window !== 'undefined' ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const host = window.location.hostname;
-                        void navigator.clipboard?.writeText(host);
-                        pushToast('Domain copied', host, 'success');
-                      }}
-                      className="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] underline underline-offset-4 cursor-pointer"
-                    >
-                      <Copy className="w-3 h-3" strokeWidth={1.7} />
-                      <span>Copy {window.location.hostname}</span>
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <p className="text-[11px] text-[#6B655E]">
-                Customer accounts use Google sign-in only for quick, password-free security.
+            <User className="hidden sm:block w-9 h-9 text-[#B8B1A8] stroke-1 mx-auto" />
+            <div>
+              <h2 className="font-serif text-[22px] sm:text-2xl font-medium text-[#1F1D1B]">
+                Customer Sign In
+              </h2>
+              <p className="mt-1 sm:mt-1.5 text-[13px] sm:text-sm text-[#6B655E] leading-relaxed">
+                Use your Google account to place orders, track deliveries, save receipts, and write bouquet reviews.
               </p>
             </div>
+
+            <GoogleSignInButton onClick={() => void signIn()} />
+
+            {authError ? (
+              <div
+                role="alert"
+                className="text-left bg-[#7A232E]/[0.05] border border-[#7A232E]/25 p-3.5 space-y-2"
+              >
+                <p className="text-xs text-[#7A232E] leading-relaxed">{authError}</p>
+                {authErrorCode === 'auth/unauthorized-domain' && typeof window !== 'undefined' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const host = window.location.hostname;
+                      void navigator.clipboard?.writeText(host);
+                      pushToast('Domain copied', host, 'success');
+                    }}
+                    className="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] underline underline-offset-4 cursor-pointer"
+                  >
+                    <Copy className="w-3 h-3" strokeWidth={1.7} />
+                    <span>Copy {window.location.hostname}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <p className="text-[11px] text-[#6B655E]">
+              Customer accounts use Google sign-in only for quick, password-free security.
+            </p>
+          </div>
         ) : (
           <form onSubmit={handleAdminSubmit} className="space-y-3.5 sm:space-y-4">
             <div className="flex items-start gap-2.5 pb-1 sm:pb-2">
               <Lock className="w-4 h-4 text-[#7A232E] shrink-0 mt-1" strokeWidth={1.6} />
               <div>
                 <h2 className="font-serif text-[22px] sm:text-2xl font-medium text-[#1F1D1B] leading-tight">
-                  {needsSetup ? 'Set Up Admin Login' : 'Admin Sign In'}
+                  Admin Sign In
                 </h2>
                 <p className="mt-1 text-xs text-[#6B655E] leading-relaxed">
-                  {needsSetup
-                    ? 'Create your studio admin username and password for this server session. Set ADMIN_USERNAME and ADMIN_PASSWORD in Secrets for permanent credentials.'
-                    : 'Enter your shop owner username and password to manage bouquets, orders, and alerts.'}
+                  Sign in with your authorized admin email and password for direct access to all orders, products, reviews, and alerts.
                 </p>
               </div>
             </div>
 
-            {statusLoading ? (
-              <p className="py-6 text-center text-xs text-[#6B655E]">Checking admin status...</p>
-            ) : serverlessUnconfigured ? (
-              <div className="bg-[#7A232E]/[0.05] border border-[#7A232E]/25 p-4 space-y-2 text-xs text-[#3F3A35] leading-relaxed">
-                <p className="font-medium text-[#7A232E]">
-                  Admin credentials not configured on Vercel yet
-                </p>
-                <p>
-                  Open your Vercel project settings → <strong>Environment Variables</strong> and add:
-                </p>
-                <ul className="font-mono text-[11px] bg-white border border-[#E6E1D9] p-2.5 space-y-1 text-[#1F1D1B]">
-                  <li>ADMIN_USERNAME</li>
-                  <li>ADMIN_PASSWORD</li>
-                  <li>ADMIN_SESSION_SECRET (optional)</li>
-                </ul>
-                <p className="text-[#6B655E]">
-                  Then trigger a fresh redeploy on Vercel and sign in here.
-                </p>
+            <div>
+              <label
+                htmlFor="admin-email"
+                className="block text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E] mb-1.5"
+              >
+                Admin Email
+              </label>
+              <input
+                id="admin-email"
+                type="email"
+                autoComplete="email"
+                required
+                maxLength={200}
+                value={adminEmail}
+                onChange={(e) => {
+                  setAdminEmail(e.target.value);
+                  setError('');
+                  setErrorCode('');
+                  setUnauthorizedInfo(null);
+                }}
+                placeholder="admin@example.com"
+                className={inputCls}
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="admin-password"
+                  className="block text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E]"
+                >
+                  Password
+                </label>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => void handlePasswordReset()}
+                  className="text-[10.5px] font-medium text-[#7A232E] hover:underline underline-offset-4 disabled:opacity-60 cursor-pointer"
+                >
+                  {resetting ? 'Sending...' : 'Forgot password?'}
+                </button>
               </div>
-            ) : (
-              <>
-                <div>
-                  <label
-                    htmlFor="admin-username"
-                    className="block text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E] mb-1.5"
-                  >
-                    Admin Username
-                  </label>
-                  <input
-                    id="admin-username"
-                    type="text"
-                    autoComplete="username"
-                    required
-                    minLength={3}
-                    maxLength={50}
-                    value={username}
-                    onChange={(e) => {
-                      setUsername(e.target.value);
-                      setError('');
-                    }}
-                    placeholder="Enter username"
-                    className={inputCls}
-                  />
-                </div>
+              <div className="relative">
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  required
+                  maxLength={128}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    setError('');
+                    setErrorCode('');
+                    setResetNotice(null);
+                    setUnauthorizedInfo(null);
+                  }}
+                  placeholder="Enter password"
+                  className={`${inputCls} pr-10`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#6B655E] hover:text-[#1F1D1B] cursor-pointer"
+                >
+                  {showPassword ? (
+                    <EyeOff className="w-4 h-4" strokeWidth={1.6} />
+                  ) : (
+                    <Eye className="w-4 h-4" strokeWidth={1.6} />
+                  )}
+                </button>
+              </div>
+            </div>
 
-                <div>
-                  <label
-                    htmlFor="admin-password"
-                    className="block text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E] mb-1.5"
-                  >
-                    Password
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="admin-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete={needsSetup ? 'new-password' : 'current-password'}
-                      required
-                      minLength={needsSetup ? 8 : 1}
-                      maxLength={128}
-                      value={password}
-                      onChange={(e) => {
-                        setPassword(e.target.value);
-                        setError('');
-                      }}
-                      placeholder={needsSetup ? 'Minimum 8 characters' : 'Enter password'}
-                      className={`${inputCls} pr-10`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((s) => !s)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#6B655E] hover:text-[#1F1D1B] cursor-pointer"
-                    >
-                      {showPassword ? (
-                        <EyeOff className="w-4 h-4" strokeWidth={1.6} />
-                      ) : (
-                        <Eye className="w-4 h-4" strokeWidth={1.6} />
-                      )}
-                    </button>
-                  </div>
-                </div>
+            {resetNotice ? (
+              <div
+                role="status"
+                className={`p-3 border text-xs leading-relaxed ${
+                  resetNotice.ok
+                    ? 'bg-[#105B3D]/[0.05] border-[#105B3D]/25 text-[#105B3D]'
+                    : 'bg-[#7A232E]/[0.05] border-[#7A232E]/25 text-[#7A232E]'
+                }`}
+              >
+                {resetNotice.message}
+              </div>
+            ) : null}
 
-                {needsSetup ? (
-                  <div>
-                    <label
-                      htmlFor="admin-password-confirm"
-                      className="block text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E] mb-1.5"
-                    >
-                      Confirm Password
-                    </label>
-                    <input
-                      id="admin-password-confirm"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      required
-                      minLength={8}
-                      maxLength={128}
-                      value={confirmPassword}
-                      onChange={(e) => {
-                        setConfirmPassword(e.target.value);
-                        setError('');
-                      }}
-                      placeholder="Re-enter password"
-                      className={inputCls}
-                    />
+            {error ? (
+              <div
+                role="alert"
+                className="bg-[#7A232E]/[0.05] border border-[#7A232E]/25 p-3.5 space-y-2 text-xs text-[#7A232E] leading-relaxed"
+              >
+                <p className="font-medium">{error}</p>
+                {unauthorizedInfo ? (
+                  <div className="text-[#3F3A35] space-y-1.5 pt-1 border-t border-[#7A232E]/15">
+                    <p>
+                      To grant <strong>{unauthorizedInfo.email}</strong> full admin access, add this User UID to the <code className="font-mono bg-white px-1 border border-[#E6E1D9]">admins</code> collection in Firestore (or under Studio Admin → Admin Access):
+                    </p>
+                    <div className="flex items-center justify-between gap-2 bg-white border border-[#E6E1D9] px-2.5 py-2">
+                      <code className="font-mono text-[11px] text-[#1F1D1B] break-all">
+                        {unauthorizedInfo.uid}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(unauthorizedInfo.uid);
+                          pushToast('UID copied', 'Paste it in Studio Admin → Admin Access.', 'success');
+                        }}
+                        className="shrink-0 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.1em] text-[#7A232E] cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" strokeWidth={1.7} />
+                        <span>Copy</span>
+                      </button>
+                    </div>
                   </div>
                 ) : null}
+                {errorCode === 'auth/unauthorized-domain' && typeof window !== 'undefined' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const host = window.location.hostname;
+                      void navigator.clipboard?.writeText(host);
+                      pushToast('Domain copied', host, 'success');
+                    }}
+                    className="inline-flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] underline underline-offset-4 cursor-pointer"
+                  >
+                    <Copy className="w-3 h-3" strokeWidth={1.7} />
+                    <span>Copy {window.location.hostname}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
 
-                {error ? <p className="text-xs text-[#7A232E] font-medium">{error}</p> : null}
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full h-12 rounded-none bg-[#1F1D1B] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#7A232E] disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              {submitting ? 'Signing in...' : 'Sign In as Admin'}
+            </button>
 
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full h-12 rounded-none bg-[#1F1D1B] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#7A232E] disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  {submitting
-                    ? 'Verifying...'
-                    : needsSetup
-                      ? 'Create Admin & Sign In'
-                      : 'Sign In as Admin'}
-                </button>
-              </>
-            )}
+            <p className="text-[11px] text-[#6B655E] leading-relaxed text-center">
+              Works directly on desktop, mobile, and Vercel — no Google sign-in required.
+            </p>
           </form>
         )}
       </div>

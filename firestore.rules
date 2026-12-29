@@ -21,7 +21,10 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'anikb7960@gmail.com';
+      return isSignedIn() && (
+        (isVerified() && request.auth.token.email == 'anikb7960@gmail.com') ||
+        request.auth.uid == 'jEB3E99gg0bNFpETOpq8AbMgdTp2'
+      );
     }
 
     function isAdmin() {
@@ -49,6 +52,13 @@ service cloud.firestore {
 
     function isOptionalString(data, field, maxLen) {
       return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidImageSrc(val, maxLen) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= maxLen
+        && val.matches('^(https?://|/assets/|data:image/(jpeg|webp|png);base64,).*$');
     }
 
     // ---- Entity Validators ----
@@ -95,12 +105,21 @@ service cloud.firestore {
         && (!('flashSalePrice' in data) || (data.flashSalePrice is number && data.flashSalePrice >= 0 && data.flashSalePrice <= 100000))
         && data.isFlashSale is bool
         && data.stock is int && data.stock >= 0 && data.stock <= 10000
-        && isNonEmptyString(data.imageUrl, 1, 500)
+        && isValidImageSrc(data.imageUrl, 180000)
         && data.active is bool
         && data.ratingAvg is number && data.ratingAvg >= 0 && data.ratingAvg <= 5
         && data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 100000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidProductImage(data) {
+      return data.keys().hasAll(['id', 'url', 'sortOrder', 'createdAt'])
+        && data.keys().hasOnly(['id', 'url', 'sortOrder', 'createdAt'])
+        && isValidId(data.id)
+        && isValidImageSrc(data.url, 250000)
+        && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 4
+        && data.createdAt is timestamp;
     }
 
     function isValidReview(data) {
@@ -241,27 +260,26 @@ service cloud.firestore {
         allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
         allow create: if isValidId(userId)
           && isValidId(notificationId)
-          && isVerified()
           && isValidUserNotification(incoming())
           && incoming().id == notificationId
           && incoming().createdAt == request.time
           && (
             isAdmin() ||
-            (isOwner(userId)
+            (isVerified()
+              && isOwner(userId)
               && incoming().status == 'confirmed'
               && incoming().read == false
               && get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid)
           );
         allow update: if isValidId(userId)
           && isValidId(notificationId)
-          && isVerified()
           && isValidUserNotification(incoming())
           && incoming().id == existing().id
           && incoming().orderId == existing().orderId
           && incoming().createdAt == existing().createdAt
-          && (isOwner(userId) || isAdmin())
+          && (isAdmin() || (isVerified() && isOwner(userId)))
           && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
-        allow delete: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+        allow delete: if isValidId(userId) && isValidId(notificationId) && ((isVerified() && isOwner(userId)) || isAdmin());
       }
 
       // Private saved delivery addresses (strictly owner-only PII)
@@ -313,6 +331,25 @@ service cloud.firestore {
           'tag', 'active', 'ratingAvg', 'reviewCount', 'updatedAt'
         ]);
       allow delete: if isValidId(productId) && isAdmin();
+
+      match /gallery/{imageId} {
+        allow get: if isValidId(productId) && isValidId(imageId);
+        allow list: if isValidId(productId);
+        allow create: if isValidId(productId)
+          && isValidId(imageId)
+          && isAdmin()
+          && isValidProductImage(incoming())
+          && incoming().id == imageId
+          && incoming().createdAt == request.time;
+        allow update: if isValidId(productId)
+          && isValidId(imageId)
+          && isAdmin()
+          && isValidProductImage(incoming())
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['url', 'sortOrder']);
+        allow delete: if isValidId(productId) && isValidId(imageId) && isAdmin();
+      }
     }
 
     // ---- Reviews (Public read, verified author write, owner/admin delete) ----
@@ -344,7 +381,6 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(orderId)
-        && isVerified()
         && isValidOrder(incoming())
         && incoming().id == existing().id
         && incoming().orderNumber == existing().orderNumber
@@ -357,7 +393,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'trackingNumber', 'updatedAt'])) ||
-          (existing().userId == request.auth.uid
+          (isVerified()
+            && existing().userId == request.auth.uid
             && existing().status == 'confirmed'
             && incoming().status == 'cancelled'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))

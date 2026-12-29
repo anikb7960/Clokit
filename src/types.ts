@@ -32,7 +32,9 @@ export const LIMITS = {
   MATERIALS_MAX: 300,
   DIMENSIONS_MAX: 120,
   TAG_MAX: 40,
-  IMAGE_URL_MAX: 500,
+  IMAGE_URL_MAX: 180000,
+  GALLERY_URL_MAX: 250000,
+  GALLERY_MAX_IMAGES: 5,
   REVIEW_MIN: 4,
   REVIEW_MAX: 800,
   AUTHOR_MAX: 80,
@@ -66,6 +68,13 @@ export interface Product {
   reviewCount: number;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface ProductImage {
+  id: string;
+  url: string;
+  sortOrder: number;
+  createdAt?: unknown;
 }
 
 export interface Review {
