@@ -19,6 +19,7 @@ import {
   formatTimestamp,
   PRODUCT_CATEGORIES,
   type ActiveTab,
+  type AdminSection,
   type Product,
   type ProductCategory,
 } from './types';
@@ -49,6 +50,7 @@ function StoreShell() {
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [adminSession, setAdminSession] = useState<AdminSessionState | null>(null);
+  const [adminSection, setAdminSection] = useState<AdminSection>('overview');
   const [orderTrackQuery, setOrderTrackQuery] = useState('');
 
   const selectedProduct = useMemo(
@@ -129,6 +131,11 @@ function StoreShell() {
         activeTab={activeTab}
         onTabChange={handleTabChange}
         hasSession={Boolean(adminSession)}
+        adminSection={adminSection}
+        onAdminSectionChange={(sec) => {
+          setAdminSection(sec);
+          window.scrollTo({top: 0, behavior: 'smooth'});
+        }}
       />
 
       <main className="flex-1 pb-24 md:pb-10">
@@ -544,7 +551,15 @@ function StoreShell() {
         ) : (
           <LoginView
             adminSession={adminSession}
-            onAdminSessionChange={setAdminSession}
+            onAdminSessionChange={(next) => {
+              setAdminSession(next);
+              if (!next) setAdminSection('overview');
+            }}
+            adminSection={adminSection}
+            onAdminSectionChange={(sec) => {
+              setAdminSection(sec);
+              window.scrollTo({top: 0, behavior: 'smooth'});
+            }}
             onNavigateOrders={() => handleTabChange('orders')}
             onNavigateWishlist={() => handleTabChange('wishlist')}
             onNavigateAlerts={() => handleTabChange('alerts')}

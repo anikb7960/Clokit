@@ -1,17 +1,34 @@
-import {Heart, Package, ShoppingBag, Store, User} from 'lucide-react';
+import {
+  Heart,
+  LayoutDashboard,
+  Package,
+  ShoppingBag,
+  Star,
+  Store,
+  User,
+} from 'lucide-react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
-import type {ActiveTab} from '../types';
+import type {ActiveTab, AdminSection} from '../types';
 
 interface HeaderProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
   hasSession?: boolean;
+  adminSection?: AdminSection;
+  onAdminSectionChange?: (section: AdminSection) => void;
 }
 
-export function Header({activeTab, onTabChange, hasSession}: HeaderProps) {
-  const {cartCount, setCartOpen, wishlistIds, user} = useStore();
+export function Header({
+  activeTab,
+  onTabChange,
+  hasSession,
+  adminSection = 'overview',
+  onAdminSectionChange,
+}: HeaderProps) {
+  const {cartCount, setCartOpen, wishlistIds, user, products, adminOrders, reviews} = useStore();
   const isSignedIn = Boolean(user || hasSession);
+  const isAdminMobileNav = Boolean(hasSession && onAdminSectionChange);
   const wishlistCount = user ? wishlistIds.length : 0;
 
   const navItems: {id: ActiveTab; label: string; badge?: number}[] = [
@@ -87,50 +104,98 @@ export function Header({activeTab, onTabChange, hasSession}: HeaderProps) {
 
       {/* Mobile bottom thumb-zone tab bar */}
       <nav
-        aria-label="Mobile navigation"
+        aria-label={isAdminMobileNav ? 'Admin navigation' : 'Mobile navigation'}
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#FAF9F7]/95 backdrop-blur-md border-t border-[#1F1D1B]/10 pb-safe"
       >
-        <div className="grid grid-cols-4 h-[58px]">
-          {[
-            {id: 'shop' as const, label: 'Shop', icon: Store},
-            {id: 'orders' as const, label: 'Orders', icon: Package},
-            {id: 'wishlist' as const, label: 'Wishlist', icon: Heart, badge: wishlistCount},
-            {id: 'admin' as const, label: isSignedIn ? 'Account' : 'Login', icon: User},
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onTabChange(item.id)}
-                className={`relative flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium uppercase tracking-[0.08em] transition-colors active:scale-[0.96] cursor-pointer ${
-                  active ? 'text-[#7A232E]' : 'text-[#6B655E]'
-                }`}
-              >
-                {active ? (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-0 w-9 h-[2px] bg-[#7A232E]"
-                  />
-                ) : null}
-                <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2 : 1.5} />
-                <span className="mt-1 leading-none whitespace-nowrap">{item.label}</span>
-                {item.badge && item.badge > 0 ? (
-                  <>
-                    <span className="sr-only">{item.badge} saved</span>
+        {isAdminMobileNav ? (
+          <div className="grid grid-cols-4 h-[58px]">
+            {(
+              [
+                {id: 'overview', label: 'Home', icon: LayoutDashboard},
+                {id: 'products', label: 'Items', icon: Package, badge: products.length},
+                {id: 'orders', label: 'Orders', icon: ShoppingBag, badge: adminOrders.length},
+                {id: 'reviews', label: 'Reviews', icon: Star, badge: reviews.length},
+              ] as {id: AdminSection; label: string; icon: typeof LayoutDashboard; badge?: number}[]
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === 'admin' && adminSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onAdminSectionChange?.(item.id);
+                    onTabChange('admin');
+                  }}
+                  className={`relative flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium uppercase tracking-[0.08em] transition-colors active:scale-[0.96] cursor-pointer ${
+                    active ? 'text-[#7A232E]' : 'text-[#6B655E]'
+                  }`}
+                >
+                  {active ? (
                     <span
                       aria-hidden="true"
-                      className="absolute top-2 right-[22%] font-mono text-[10px] font-medium text-[#7A232E] tabular-nums"
-                    >
-                      {item.badge}
-                    </span>
-                  </>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
+                      className="absolute top-0 w-9 h-[2px] bg-[#7A232E]"
+                    />
+                  ) : null}
+                  <span className="relative">
+                    <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2 : 1.5} />
+                    {item.badge && item.badge > 0 ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -top-1.5 -right-3 min-w-[15px] h-[15px] px-1 rounded-full bg-[#7A232E] text-[#FAF9F7] font-mono text-[9px] font-medium flex items-center justify-center tabular-nums leading-none"
+                      >
+                        {item.badge}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="mt-1 leading-none whitespace-nowrap">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="grid grid-cols-4 h-[58px]">
+            {[
+              {id: 'shop' as const, label: 'Shop', icon: Store},
+              {id: 'orders' as const, label: 'Orders', icon: Package},
+              {id: 'wishlist' as const, label: 'Wishlist', icon: Heart, badge: wishlistCount},
+              {id: 'admin' as const, label: isSignedIn ? 'Account' : 'Login', icon: User},
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onTabChange(item.id)}
+                  className={`relative flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium uppercase tracking-[0.08em] transition-colors active:scale-[0.96] cursor-pointer ${
+                    active ? 'text-[#7A232E]' : 'text-[#6B655E]'
+                  }`}
+                >
+                  {active ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0 w-9 h-[2px] bg-[#7A232E]"
+                    />
+                  ) : null}
+                  <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2 : 1.5} />
+                  <span className="mt-1 leading-none whitespace-nowrap">{item.label}</span>
+                  {item.badge && item.badge > 0 ? (
+                    <>
+                      <span className="sr-only">{item.badge} saved</span>
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-2 right-[22%] font-mono text-[10px] font-medium text-[#7A232E] tabular-nums"
+                      >
+                        {item.badge}
+                      </span>
+                    </>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </nav>
     </>
   );

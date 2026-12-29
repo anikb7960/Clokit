@@ -165,6 +165,7 @@ export interface UserProfile {
 }
 
 export type ActiveTab = 'shop' | 'orders' | 'wishlist' | 'alerts' | 'admin';
+export type AdminSection = 'overview' | 'products' | 'orders' | 'alerts' | 'reviews';
 
 export function formatMoney(amount: number): string {
   return new Intl.NumberFormat('en-IN', {

@@ -196,6 +196,19 @@ function makeOrderNumber(): string {
   return `PL-${num}`;
 }
 
+function isTransientOfflineError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as {code?: unknown}).code || '').toLowerCase()
+      : '';
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    msg.includes('the client is offline') ||
+    msg.includes('could not reach cloud firestore backend')
+  );
+}
+
 function triggerNativeNotification(title: string, body: string) {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
@@ -501,7 +514,11 @@ export function StoreProvider({children}: {children: ReactNode}) {
       list.sort((a, b) => Number(b.isFlashSale) - Number(a.isFlashSale));
       setFirestoreProducts(list);
     } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'products');
+      if (isTransientOfflineError(err)) {
+        console.warn('Firestore temporarily unreachable; showing starter bouquets until online.');
+      } else {
+        handleFirestoreError(err, OperationType.LIST, 'products');
+      }
     } finally {
       setProductsLoading(false);
     }
@@ -595,6 +612,10 @@ export function StoreProvider({children}: {children: ReactNode}) {
         setCustomerOrders(list);
       },
       (error) => {
+        if (isTransientOfflineError(error)) {
+          console.warn('Customer orders listener waiting to reconnect.');
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, 'orders');
       },
     );
@@ -672,6 +693,10 @@ export function StoreProvider({children}: {children: ReactNode}) {
         setAdminOrders(list);
       },
       (error) => {
+        if (isTransientOfflineError(error)) {
+          console.warn('Admin orders listener waiting to reconnect.');
+          return;
+        }
         handleFirestoreError(error, OperationType.LIST, 'orders');
       },
     );

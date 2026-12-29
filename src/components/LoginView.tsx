@@ -14,6 +14,7 @@ import {
 import {useEffect, useState, type FormEvent} from 'react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
+import type {AdminSection} from '../types';
 import {AdminPanel} from './AdminPanel';
 import {GoogleSignInButton} from './GoogleSignInButton';
 
@@ -25,6 +26,8 @@ export interface AdminSessionState {
 interface LoginViewProps {
   adminSession: AdminSessionState | null;
   onAdminSessionChange: (session: AdminSessionState | null) => void;
+  adminSection?: AdminSection;
+  onAdminSectionChange?: (section: AdminSection) => void;
   onNavigateOrders: () => void;
   onNavigateWishlist: () => void;
   onNavigateAlerts: () => void;
@@ -33,6 +36,8 @@ interface LoginViewProps {
 export function LoginView({
   adminSession,
   onAdminSessionChange,
+  adminSection,
+  onAdminSectionChange,
   onNavigateOrders,
   onNavigateWishlist,
   onNavigateAlerts,
@@ -113,6 +118,8 @@ export function LoginView({
       <AdminPanel
         adminSessionUsername={adminSession.username}
         onAdminLogout={() => void handleAdminLogout()}
+        activeSection={adminSection}
+        onSectionChange={onAdminSectionChange}
       />
     );
   }
