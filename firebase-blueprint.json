@@ -126,6 +126,23 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "orderId", "orderNumber", "title", "message", "status", "read", "createdAt"]
+    },
+    "SavedAddress": {
+      "title": "SavedAddress",
+      "description": "Private saved delivery address for a customer to reuse at checkout.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 10, "maxLength": 32 },
+        "address": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "postalCode": { "type": "string", "minLength": 6, "maxLength": 24 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "label", "customerName", "phone", "address", "city", "postalCode", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -140,6 +157,10 @@
     "/users/{userId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/UserNotification" },
       "description": "Private order tracking alerts for a specific user."
+    },
+    "/users/{userId}/addresses/{addressId}": {
+      "schema": { "$ref": "#/entities/SavedAddress" },
+      "description": "Private saved delivery addresses owned by a specific user."
     },
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },

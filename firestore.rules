@@ -179,6 +179,20 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSavedAddress(data) {
+      return data.keys().hasAll(['id', 'label', 'customerName', 'phone', 'address', 'city', 'postalCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'label', 'customerName', 'phone', 'address', 'city', 'postalCode', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isNonEmptyString(data.label, 1, 32)
+        && isNonEmptyString(data.customerName, 1, 120)
+        && isNonEmptyString(data.phone, 10, 32)
+        && isNonEmptyString(data.address, 3, 300)
+        && isNonEmptyString(data.city, 1, 100)
+        && isNonEmptyString(data.postalCode, 6, 24)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---- Admins ----
     match /admins/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -248,6 +262,32 @@ service cloud.firestore {
           && (isOwner(userId) || isAdmin())
           && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
         allow delete: if isValidId(userId) && isValidId(notificationId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Private saved delivery addresses (strictly owner-only PII)
+      match /addresses/{addressId} {
+        allow get: if isValidId(userId) && isValidId(addressId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(addressId)
+          && isVerified()
+          && isOwner(userId)
+          && isValidSavedAddress(incoming())
+          && incoming().id == addressId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(addressId)
+          && isVerified()
+          && isOwner(userId)
+          && isValidSavedAddress(incoming())
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'label', 'customerName', 'phone', 'address', 'city', 'postalCode', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(addressId) && isVerified() && isOwner(userId);
       }
     }
 

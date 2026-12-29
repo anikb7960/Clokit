@@ -1,10 +1,13 @@
 import {
   AlertCircle,
   ArrowLeft,
+  BookmarkPlus,
+  Check,
   CheckCircle2,
   CreditCard,
   Loader2,
   Lock,
+  MapPin,
   Minus,
   Plus,
   ShoppingBag,
@@ -15,7 +18,7 @@ import {
 import {useEffect, useState, type FormEvent} from 'react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
-import {formatMoney, LIMITS, type Order, type PaymentMethod} from '../types';
+import {formatMoney, LIMITS, type Order, type PaymentMethod, type SavedAddress} from '../types';
 import {GoogleSignInButton} from './GoogleSignInButton';
 
 interface CartCheckoutDrawerProps {
@@ -57,6 +60,9 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
     updateCartQuantity,
     removeFromCart,
     placeOrder,
+    savedAddresses,
+    saveAddress,
+    deleteAddress,
     pushToast,
   } = useStore();
 
@@ -67,6 +73,11 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
   const [address, setAddress] = useState('');
   const [city, setCity] = useState('');
   const [postalCode, setPostalCode] = useState('');
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(null);
+  const [saveForFuture, setSaveForFuture] = useState(true);
+  const [addressLabelChoice, setAddressLabelChoice] = useState<'Home' | 'Work' | 'Other'>('Home');
+  const [customAddressLabel, setCustomAddressLabel] = useState('');
+  const [savingAddress, setSavingAddress] = useState(false);
   const [pinStatus, setPinStatus] = useState<
     'idle' | 'checking' | 'valid' | 'invalid' | 'unavailable'
   >('idle');
@@ -186,6 +197,53 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
     }
   }, [isCartOpen, cartInitialStep]);
 
+  const applySavedAddress = (saved: SavedAddress) => {
+    setSelectedAddressId(saved.id);
+    setCustomerName(saved.customerName);
+    setPhone(normalizeIndianPhone(saved.phone));
+    setAddress(saved.address);
+    setCity(saved.city);
+    setPostalCode(saved.postalCode);
+    setSaveForFuture(false);
+    const labelNorm = saved.label.trim();
+    if (labelNorm === 'Home' || labelNorm === 'Work') {
+      setAddressLabelChoice(labelNorm);
+      setCustomAddressLabel('');
+    } else {
+      setAddressLabelChoice('Other');
+      setCustomAddressLabel(labelNorm);
+    }
+    setError('');
+  };
+
+  const handleUseNewAddress = () => {
+    setSelectedAddressId(null);
+    setAddress('');
+    setCity('');
+    setPostalCode('');
+    setPinStatus('idle');
+    setPinMessage('');
+    setSaveForFuture(true);
+    setAddressLabelChoice('Home');
+    setCustomAddressLabel('');
+    setError('');
+  };
+
+  // Auto-fill the most recently used saved address once when opening checkout with an empty address
+  useEffect(() => {
+    if (
+      isCartOpen &&
+      step === 'checkout' &&
+      !selectedAddressId &&
+      !address.trim() &&
+      !postalCode.trim() &&
+      savedAddresses.length > 0
+    ) {
+      applySavedAddress(savedAddresses[0]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCartOpen, step, savedAddresses.length]);
+
   if (!isCartOpen || !user) return null;
 
   const shippingFee =
@@ -207,6 +265,44 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
   const emailVerifiedByGoogle =
     Boolean(user.email) &&
     customerEmail.trim().toLowerCase() === user.email!.trim().toLowerCase();
+
+  const effectiveAddressLabel =
+    addressLabelChoice === 'Other'
+      ? (customAddressLabel.trim() || 'Other').slice(0, 32)
+      : addressLabelChoice;
+
+  const canSaveCurrentAddress =
+    customerName.trim().length > 0 &&
+    isValidIndianPhone(normalizedPhone) &&
+    address.trim().length >= 3 &&
+    city.trim().length > 0 &&
+    /^[1-9][0-9]{5}$/.test(postalCode.replace(/\D/g, ''));
+
+  const handleSaveAddressNow = async () => {
+    setError('');
+    if (!canSaveCurrentAddress) {
+      setError('Fill in name, valid 10-digit mobile, address, city, and 6-digit PIN to save.');
+      return;
+    }
+    setSavingAddress(true);
+    try {
+      const saved = await saveAddress({
+        label: effectiveAddressLabel,
+        customerName,
+        phone: `+91 ${normalizedPhone}`,
+        address,
+        city,
+        postalCode,
+      });
+      setSelectedAddressId(saved.id);
+      setSaveForFuture(false);
+      pushToast('Address saved', `Saved as "${saved.label}" for future orders.`, 'success');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save address.');
+    } finally {
+      setSavingAddress(false);
+    }
+  };
 
   const handleCheckoutSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -342,6 +438,21 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
         paymentRef,
         shippingFee,
       });
+
+      if (saveForFuture && !selectedAddressId) {
+        try {
+          await saveAddress({
+            label: effectiveAddressLabel,
+            customerName,
+            phone: `+91 ${normalizedPhone}`,
+            address,
+            city,
+            postalCode,
+          });
+        } catch {
+          // Non-blocking: order already succeeded
+        }
+      }
 
       setConfirmedOrder(created);
       setStep('done');
@@ -547,9 +658,98 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
               ) : null}
 
               <fieldset className="space-y-3.5">
-                <legend className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#1F1D1B] mb-2">
-                  Delivery details
-                </legend>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <legend className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#1F1D1B]">
+                    Delivery details
+                  </legend>
+                  {savedAddresses.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={handleUseNewAddress}
+                      className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] hover:underline underline-offset-4 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" strokeWidth={2} />
+                      <span>New Address</span>
+                    </button>
+                  ) : null}
+                </div>
+
+                {/* Saved addresses picker */}
+                {savedAddresses.length > 0 ? (
+                  <div className="space-y-2 pb-1">
+                    <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E]">
+                      Saved Addresses ({savedAddresses.length})
+                    </p>
+                    <div className="space-y-2">
+                      {savedAddresses.map((saved) => {
+                        const active = selectedAddressId === saved.id;
+                        return (
+                          <div
+                            key={saved.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => applySavedAddress(saved)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                applySavedAddress(saved);
+                              }
+                            }}
+                            className={`flex items-start gap-2.5 p-3 border cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-[#7A232E]/[0.04] border-[#7A232E]'
+                                : 'bg-white border-[#E6E1D9] hover:border-[#B8B1A8]'
+                            }`}
+                          >
+                            <MapPin
+                              className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                active ? 'text-[#7A232E]' : 'text-[#6B655E]'
+                              }`}
+                              strokeWidth={1.6}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-[10px] font-medium uppercase tracking-[0.12em] px-1.5 py-0.5 bg-[#F3F1ED] text-[#1F1D1B]">
+                                  {saved.label}
+                                </span>
+                                {active ? (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-[#7A232E]">
+                                    <Check className="w-3 h-3" strokeWidth={2.2} />
+                                    Selected
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="mt-1 text-[13px] font-medium text-[#1F1D1B] truncate">
+                                {saved.customerName}{' '}
+                                <span className="font-mono text-[11.5px] font-normal text-[#6B655E]">
+                                  · {saved.phone}
+                                </span>
+                              </p>
+                              <p className="text-[11.5px] text-[#6B655E] leading-snug line-clamp-2">
+                                {saved.address}, {saved.city} — {saved.postalCode}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              aria-label={`Delete ${saved.label} address`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (selectedAddressId === saved.id) {
+                                  setSelectedAddressId(null);
+                                }
+                                void deleteAddress(saved.id);
+                              }}
+                              className="p-1.5 text-[#6B655E] hover:text-[#7A232E] cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
                 <div>
                   <label htmlFor="checkout-name" className={labelCls}>
                     Full Name
@@ -563,7 +763,10 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                     minLength={1}
                     maxLength={LIMITS.NAME_MAX}
                     value={customerName}
-                    onChange={(e) => setCustomerName(e.target.value)}
+                    onChange={(e) => {
+                      setCustomerName(e.target.value);
+                      setSelectedAddressId(null);
+                    }}
                     placeholder="Enter your full name"
                     className={inputCls}
                   />
@@ -632,6 +835,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                       value={normalizedPhone}
                       onChange={(e) => {
                         setPhone(normalizeIndianPhone(e.target.value));
+                        setSelectedAddressId(null);
                         setError('');
                       }}
                       placeholder="10-digit mobile number"
@@ -675,7 +879,10 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                     minLength={3}
                     maxLength={LIMITS.ADDRESS_MAX}
                     value={address}
-                    onChange={(e) => setAddress(e.target.value)}
+                    onChange={(e) => {
+                      setAddress(e.target.value);
+                      setSelectedAddressId(null);
+                    }}
                     placeholder="House/Flat no., building, area, landmark"
                     className={inputCls}
                   />
@@ -696,7 +903,10 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                         minLength={1}
                         maxLength={LIMITS.CITY_MAX}
                         value={city}
-                        onChange={(e) => setCity(e.target.value)}
+                        onChange={(e) => {
+                          setCity(e.target.value);
+                          setSelectedAddressId(null);
+                        }}
                         placeholder="City & State"
                         className={inputCls}
                       />
@@ -720,6 +930,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                           onChange={(e) => {
                             const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
                             setPostalCode(digits);
+                            setSelectedAddressId(null);
                             setError('');
                           }}
                           placeholder="6-digit PIN"
@@ -760,6 +971,63 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                     </p>
                   ) : null}
                 </div>
+
+                {/* Save Address for Reuse */}
+                {!selectedAddressId ? (
+                  <div className="bg-[#F3F1ED]/70 border border-[#E6E1D9] p-3 space-y-2.5">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={saveForFuture}
+                        onChange={(e) => setSaveForFuture(e.target.checked)}
+                        className="accent-[#7A232E] w-4 h-4 shrink-0"
+                      />
+                      <span className="text-xs font-medium text-[#1F1D1B]">
+                        Save this address for future orders
+                      </span>
+                    </label>
+
+                    {saveForFuture ? (
+                      <div className="space-y-2 pt-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {(['Home', 'Work', 'Other'] as const).map((lbl) => (
+                            <button
+                              key={lbl}
+                              type="button"
+                              onClick={() => setAddressLabelChoice(lbl)}
+                              className={`px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.12em] border cursor-pointer transition-colors ${
+                                addressLabelChoice === lbl
+                                  ? 'bg-[#1F1D1B] border-[#1F1D1B] text-[#FAF9F7]'
+                                  : 'bg-white border-[#E6E1D9] text-[#6B655E] hover:border-[#1F1D1B]'
+                              }`}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            disabled={savingAddress || !canSaveCurrentAddress}
+                            onClick={() => void handleSaveAddressNow()}
+                            className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.12em] border border-[#7A232E]/40 text-[#7A232E] bg-white hover:bg-[#7A232E] hover:text-[#FAF9F7] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                          >
+                            <BookmarkPlus className="w-3 h-3" strokeWidth={1.8} />
+                            <span>{savingAddress ? 'Saving...' : 'Save Now'}</span>
+                          </button>
+                        </div>
+                        {addressLabelChoice === 'Other' ? (
+                          <input
+                            type="text"
+                            maxLength={32}
+                            value={customAddressLabel}
+                            onChange={(e) => setCustomAddressLabel(e.target.value)}
+                            placeholder="Label (e.g. Parents, Hostel)"
+                            className="w-full min-h-[38px] px-3 rounded-none bg-white border border-[#E6E1D9] text-xs text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]"
+                          />
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 <div>
                   <label htmlFor="checkout-note" className={labelCls}>
                     Greeting Card Note (Optional)

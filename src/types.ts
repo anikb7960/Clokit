@@ -142,6 +142,18 @@ export interface UserNotification {
   createdAt?: unknown;
 }
 
+export interface SavedAddress {
+  id: string;
+  label: string;
+  customerName: string;
+  phone: string;
+  address: string;
+  city: string;
+  postalCode: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface UserProfile {
   uid: string;
   displayName: string;

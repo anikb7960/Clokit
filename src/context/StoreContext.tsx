@@ -52,6 +52,7 @@ import {
   type Product,
   type ProductCategory,
   type Review,
+  type SavedAddress,
   type UserNotification,
 } from '../types';
 
@@ -74,6 +75,16 @@ interface PlaceOrderInput {
   paymentStatus: PaymentStatus;
   paymentRef: string;
   shippingFee: number;
+}
+
+export interface SaveAddressInput {
+  id?: string;
+  label: string;
+  customerName: string;
+  phone: string;
+  address: string;
+  city: string;
+  postalCode: string;
 }
 
 interface ProductInput {
@@ -116,6 +127,7 @@ interface StoreContextValue {
   adminOrders: Order[];
   broadcasts: BroadcastNotification[];
   userNotifications: UserNotification[];
+  savedAddresses: SavedAddress[];
   unreadCount: number;
 
   // Cart & Wishlist
@@ -147,6 +159,8 @@ interface StoreContextValue {
   deleteReview: (reviewId: string) => Promise<void>;
   markNotificationRead: (notifId: string) => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+  saveAddress: (input: SaveAddressInput) => Promise<SavedAddress>;
+  deleteAddress: (addressId: string) => Promise<void>;
 
   // Admin Actions
   publishStarterCatalog: () => Promise<void>;
@@ -214,6 +228,7 @@ export function StoreProvider({children}: {children: ReactNode}) {
   const [adminOrders, setAdminOrders] = useState<Order[]>([]);
   const [broadcasts, setBroadcasts] = useState<BroadcastNotification[]>([]);
   const [userNotifications, setUserNotifications] = useState<UserNotification[]>([]);
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
 
   const [isCartOpen, setCartOpenRaw] = useState(false);
   const [cartInitialStep, setCartInitialStep] = useState<'bag' | 'checkout'>('bag');
@@ -396,6 +411,7 @@ export function StoreProvider({children}: {children: ReactNode}) {
         setCustomerOrders([]);
         setAdminOrders([]);
         setUserNotifications([]);
+        setSavedAddresses([]);
         knownBroadcastIds.current = null;
         knownNotifIds.current = null;
         setAuthReady(true);
@@ -613,6 +629,26 @@ export function StoreProvider({children}: {children: ReactNode}) {
     );
     return unsubscribe;
   }, [authReady, uid, pushToast]);
+
+  // Authenticated private saved delivery addresses
+  useEffect(() => {
+    if (!authReady || !uid) {
+      setSavedAddresses([]);
+      return;
+    }
+    const path = `users/${uid}/addresses`;
+    const aq = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(15));
+    const unsubscribe = onSnapshot(
+      aq,
+      (snapshot) => {
+        setSavedAddresses(snapshot.docs.map((d) => d.data() as SavedAddress));
+      },
+      (error) => {
+        console.warn('Saved addresses listener error:', error);
+      },
+    );
+    return unsubscribe;
+  }, [authReady, uid]);
 
   // Admin live orders feed
   useEffect(() => {
@@ -1208,6 +1244,102 @@ export function StoreProvider({children}: {children: ReactNode}) {
     [isAdmin, pushToast],
   );
 
+  const saveAddress = useCallback(
+    async (input: SaveAddressInput): Promise<SavedAddress> => {
+      if (!auth.currentUser) {
+        throw new Error('Please sign in with Google to save delivery addresses.');
+      }
+      const cleanLabel = (input.label.trim() || 'Home').slice(0, 32);
+      const cleanName = input.customerName.trim().slice(0, LIMITS.NAME_MAX);
+      let rawPhoneDigits = input.phone.replace(/\D/g, '');
+      if (rawPhoneDigits.length === 12 && rawPhoneDigits.startsWith('91')) {
+        rawPhoneDigits = rawPhoneDigits.slice(2);
+      } else if (rawPhoneDigits.length === 11 && rawPhoneDigits.startsWith('0')) {
+        rawPhoneDigits = rawPhoneDigits.slice(1);
+      }
+      const cleanAddress = input.address.trim().slice(0, LIMITS.ADDRESS_MAX);
+      const cleanCity = input.city.trim().slice(0, LIMITS.CITY_MAX);
+      const cleanPostal = input.postalCode.replace(/\D/g, '').slice(0, 6);
+
+      if (cleanName.length < 1) {
+        throw new Error('Please enter the recipient full name.');
+      }
+      if (!/^[6-9][0-9]{9}$/.test(rawPhoneDigits) || /^([6-9])\1{9}$/.test(rawPhoneDigits)) {
+        throw new Error('Please enter a valid 10-digit Indian mobile number starting with 6–9.');
+      }
+      if (cleanAddress.length < 3 || cleanCity.length < 1) {
+        throw new Error('Please enter the delivery address and city.');
+      }
+      if (!/^[1-9][0-9]{5}$/.test(cleanPostal)) {
+        throw new Error('Please enter a valid 6-digit Indian PIN code.');
+      }
+
+      const cleanPhone = `+91 ${rawPhoneDigits}`.slice(0, LIMITS.PHONE_MAX);
+      const uidNow = auth.currentUser.uid;
+      const isUpdate = Boolean(input.id);
+      const addressId = input.id && /^[a-zA-Z0-9_-]{1,128}$/.test(input.id)
+        ? input.id
+        : makeSafeId('addr');
+      const ref = doc(db, `users/${uidNow}/addresses/${addressId}`);
+
+      try {
+        if (isUpdate) {
+          await updateDoc(ref, {
+            label: cleanLabel,
+            customerName: cleanName,
+            phone: cleanPhone,
+            address: cleanAddress,
+            city: cleanCity,
+            postalCode: cleanPostal,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(ref, {
+            id: addressId,
+            label: cleanLabel,
+            customerName: cleanName,
+            phone: cleanPhone,
+            address: cleanAddress,
+            city: cleanCity,
+            postalCode: cleanPostal,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        return {
+          id: addressId,
+          label: cleanLabel,
+          customerName: cleanName,
+          phone: cleanPhone,
+          address: cleanAddress,
+          city: cleanCity,
+          postalCode: cleanPostal,
+        };
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          isUpdate ? OperationType.UPDATE : OperationType.CREATE,
+          `users/${uidNow}/addresses/${addressId}`,
+        );
+      }
+    },
+    [],
+  );
+
+  const deleteAddress = useCallback(
+    async (addressId: string) => {
+      if (!auth.currentUser) return;
+      const uidNow = auth.currentUser.uid;
+      try {
+        await deleteDoc(doc(db, `users/${uidNow}/addresses/${addressId}`));
+        pushToast('Address removed', 'Deleted from your saved addresses.', 'info');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `users/${uidNow}/addresses/${addressId}`);
+      }
+    },
+    [pushToast],
+  );
+
   const value = useMemo<StoreContextValue>(
     () => ({
       user,
@@ -1230,6 +1362,7 @@ export function StoreProvider({children}: {children: ReactNode}) {
       adminOrders,
       broadcasts,
       userNotifications,
+      savedAddresses,
       unreadCount,
       wishlistIds: visibleWishlistIds,
       toggleWishlist,
@@ -1255,6 +1388,8 @@ export function StoreProvider({children}: {children: ReactNode}) {
       deleteReview,
       markNotificationRead,
       markAllNotificationsRead,
+      saveAddress,
+      deleteAddress,
       publishStarterCatalog,
       saveProduct,
       deleteProduct,
@@ -1284,6 +1419,7 @@ export function StoreProvider({children}: {children: ReactNode}) {
       adminOrders,
       broadcasts,
       userNotifications,
+      savedAddresses,
       unreadCount,
       visibleWishlistIds,
       toggleWishlist,
@@ -1309,6 +1445,8 @@ export function StoreProvider({children}: {children: ReactNode}) {
       deleteReview,
       markNotificationRead,
       markAllNotificationsRead,
+      saveAddress,
+      deleteAddress,
       publishStarterCatalog,
       saveProduct,
       deleteProduct,

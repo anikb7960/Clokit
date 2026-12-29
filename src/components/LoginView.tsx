@@ -57,6 +57,7 @@ export function LoginView({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [serverlessUnconfigured, setServerlessUnconfigured] = useState(false);
   const [statusLoading, setStatusLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -69,11 +70,19 @@ export function LoginView({
   useEffect(() => {
     let active = true;
     fetch('/api/admin-auth/status')
-      .then((r) => r.json())
-      .then((data: {needsSetup?: boolean}) => {
-        if (active) {
-          setNeedsSetup(Boolean(data.needsSetup));
-        }
+      .then(async (r) => {
+        const isJson = r.headers.get('content-type')?.includes('application/json');
+        if (!isJson || !r.ok) return null;
+        return (await r.json()) as {
+          envConfigured?: boolean;
+          needsSetup?: boolean;
+          serverless?: boolean;
+        };
+      })
+      .then((data) => {
+        if (!active || !data) return;
+        setNeedsSetup(Boolean(data.needsSetup));
+        setServerlessUnconfigured(Boolean(data.serverless && !data.envConfigured));
       })
       .catch(() => {})
       .finally(() => {
@@ -137,15 +146,24 @@ export function LoginView({
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({username: cleanUser, password}),
       });
+      const isJson = res.headers.get('content-type')?.includes('application/json');
+      if (!isJson) {
+        setError(
+          'Admin auth API route was not found on this deployment. Push the latest /api and vercel.json files to Vercel and redeploy.',
+        );
+        return;
+      }
       const data = (await res.json()) as {
         token?: string;
         username?: string;
         error?: string;
         needsSetup?: boolean;
+        serverlessUnconfigured?: boolean;
       };
 
       if (!res.ok || !data.token || !data.username) {
         if (data.needsSetup) setNeedsSetup(true);
+        if (data.serverlessUnconfigured) setServerlessUnconfigured(true);
         setError(data.error || 'Admin sign-in failed. Please check your credentials.');
         return;
       }
@@ -488,6 +506,23 @@ export function LoginView({
 
             {statusLoading ? (
               <p className="py-6 text-center text-xs text-[#6B655E]">Checking admin status...</p>
+            ) : serverlessUnconfigured ? (
+              <div className="bg-[#7A232E]/[0.05] border border-[#7A232E]/25 p-4 space-y-2 text-xs text-[#3F3A35] leading-relaxed">
+                <p className="font-medium text-[#7A232E]">
+                  Admin credentials not configured on Vercel yet
+                </p>
+                <p>
+                  Open your Vercel project settings → <strong>Environment Variables</strong> and add:
+                </p>
+                <ul className="font-mono text-[11px] bg-white border border-[#E6E1D9] p-2.5 space-y-1 text-[#1F1D1B]">
+                  <li>ADMIN_USERNAME</li>
+                  <li>ADMIN_PASSWORD</li>
+                  <li>ADMIN_SESSION_SECRET (optional)</li>
+                </ul>
+                <p className="text-[#6B655E]">
+                  Then trigger a fresh redeploy on Vercel and sign in here.
+                </p>
+              </div>
             ) : (
               <>
                 <div>
