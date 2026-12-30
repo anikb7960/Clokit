@@ -23,7 +23,6 @@ export function ProductDetailModal({product, onClose}: ProductDetailModalProps) 
     setCartOpen,
     submitReview,
     deleteReview,
-    catalogIsPreview,
     wishlistIds,
     toggleWishlist,
   } = useStore();
@@ -374,11 +373,6 @@ export function ProductDetailModal({product, onClose}: ProductDetailModalProps) 
                         placeholder="Share how the bouquet looked and arrived..."
                         className="w-full p-3.5 rounded-none bg-white border border-[#E6E1D9] text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]"
                       />
-                      {catalogIsPreview ? (
-                        <p className="text-xs text-[#7A232E]">
-                          Publish the starter catalog from Admin before saving live reviews.
-                        </p>
-                      ) : null}
                       {reviewError ? (
                         <p className="text-xs text-[#7A232E]">{reviewError}</p>
                       ) : null}

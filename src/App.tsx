@@ -30,6 +30,7 @@ function StoreShell() {
     user,
     openLoginPrompt,
     products,
+    productsLoading,
     reviews,
     broadcasts,
     addToCart,
@@ -247,27 +248,42 @@ function StoreShell() {
 
               {filteredProducts.length === 0 ? (
                 <div className="py-16 text-center border border-[#1F1D1B]/10 bg-[#F3F1ED]/50">
-                  <p className="font-serif text-2xl text-[#1F1D1B]">
-                    {wishlistOnly
-                      ? 'Your wishlist is empty'
-                      : 'No bouquets match that search'}
-                  </p>
-                  <p className="mt-1.5 text-sm text-[#6B655E]">
-                    {wishlistOnly
-                      ? 'Tap the heart on any bouquet to save it here for later.'
-                      : 'Try another keyword or clear your filters.'}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedCategory('All');
-                      setSearchTerm('');
-                      setWishlistOnly(false);
-                    }}
-                    className="mt-4 text-[11px] font-medium uppercase tracking-[0.14em] text-[#7A232E] underline underline-offset-4 cursor-pointer"
-                  >
-                    Show all bouquets
-                  </button>
+                  {productsLoading ? (
+                    <p className="font-serif text-2xl text-[#1F1D1B]">Loading bouquets...</p>
+                  ) : !wishlistOnly && products.filter((p) => p.active).length === 0 ? (
+                    <>
+                      <p className="font-serif text-2xl text-[#1F1D1B]">
+                        No bouquets available yet
+                      </p>
+                      <p className="mt-1.5 text-sm text-[#6B655E]">
+                        New handmade bouquets will appear here as soon as they are added.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="font-serif text-2xl text-[#1F1D1B]">
+                        {wishlistOnly
+                          ? 'Your wishlist is empty'
+                          : 'No bouquets match that search'}
+                      </p>
+                      <p className="mt-1.5 text-sm text-[#6B655E]">
+                        {wishlistOnly
+                          ? 'Tap the heart on any bouquet to save it here for later.'
+                          : 'Try another keyword or clear your filters.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory('All');
+                          setSearchTerm('');
+                          setWishlistOnly(false);
+                        }}
+                        className="mt-4 text-[11px] font-medium uppercase tracking-[0.14em] text-[#7A232E] underline underline-offset-4 cursor-pointer"
+                      >
+                        Show all bouquets
+                      </button>
+                    </>
+                  )}
                 </div>
               ) : (
                 /* Crisp 2-column portrait grid on mobile, 4-column grid on desktop */

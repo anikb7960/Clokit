@@ -32,7 +32,6 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import {STARTER_PRODUCTS} from '../data/catalog';
 import {
   auth,
   BOOTSTRAPPED_ADMIN_EMAIL,
@@ -147,7 +146,6 @@ interface StoreContextValue {
 
   // Data
   products: Product[];
-  catalogIsPreview: boolean;
   productsLoading: boolean;
   reviews: Review[];
   customerOrders: Order[];
@@ -190,7 +188,6 @@ interface StoreContextValue {
   deleteAddress: (addressId: string) => Promise<void>;
 
   // Admin Actions
-  publishStarterCatalog: () => Promise<void>;
   saveProduct: (input: ProductInput) => Promise<void>;
   deleteProduct: (productId: string) => Promise<void>;
   getProductGallery: (productId: string) => Promise<string[]>;
@@ -771,11 +768,8 @@ export function StoreProvider({children}: {children: ReactNode}) {
   }, [authReady, uid, isAdmin]);
 
   // Compute live ratings on products from the reviews collection
-  const catalogIsPreview = firestoreProducts.length === 0;
   const products = useMemo<Product[]>(() => {
-    const base = catalogIsPreview
-      ? STARTER_PRODUCTS.map((p) => ({...p}))
-      : firestoreProducts.map((p) => ({...p}));
+    const base = firestoreProducts.map((p) => ({...p}));
     const stats = new Map<string, {sum: number; count: number}>();
     for (const r of reviews) {
       const cur = stats.get(r.productId) ?? {sum: 0, count: 0};
@@ -789,7 +783,7 @@ export function StoreProvider({children}: {children: ReactNode}) {
         ? {...p, ratingAvg: Number((s.sum / s.count).toFixed(1)), reviewCount: s.count}
         : p;
     });
-  }, [catalogIsPreview, firestoreProducts, reviews]);
+  }, [firestoreProducts, reviews]);
 
   const signIn = useCallback(async () => {
     setAuthError('');
@@ -1210,11 +1204,6 @@ export function StoreProvider({children}: {children: ReactNode}) {
       if (!auth.currentUser) {
         throw new Error('Please sign in with Google to leave a review.');
       }
-      if (catalogIsPreview) {
-        throw new Error(
-          'Publish the starter catalog from the Admin Panel first so customer reviews can be saved to the database.',
-        );
-      }
       const cleanComment = comment.trim().slice(0, LIMITS.REVIEW_MAX);
       if (cleanComment.length < LIMITS.REVIEW_MIN) {
         throw new Error('Please write a short review (at least 4 characters).');
@@ -1238,7 +1227,7 @@ export function StoreProvider({children}: {children: ReactNode}) {
         handleFirestoreError(err, OperationType.CREATE, `reviews/${reviewId}`);
       }
     },
-    [catalogIsPreview, pushToast, refreshReviews],
+    [pushToast, refreshReviews],
   );
 
   const deleteReview = useCallback(
@@ -1280,29 +1269,6 @@ export function StoreProvider({children}: {children: ReactNode}) {
   }, [userNotifications]);
 
   // ---- Admin actions ----
-  const publishStarterCatalog = useCallback(async () => {
-    if (!isAdmin) return;
-    try {
-      const batch = writeBatch(db);
-      for (const item of STARTER_PRODUCTS) {
-        batch.set(doc(db, 'products', item.id), {
-          ...item,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      }
-      await batch.commit();
-      await refreshPublicCatalog();
-      pushToast(
-        'Catalog published',
-        'All 4 handmade bouquet listings are now live in Firestore.',
-        'success',
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, 'products');
-    }
-  }, [isAdmin, pushToast, refreshPublicCatalog]);
-
   const getProductGallery = useCallback(async (productId: string): Promise<string[]> => {
     try {
       const gq = query(
@@ -1695,7 +1661,6 @@ export function StoreProvider({children}: {children: ReactNode}) {
       openLoginPrompt,
       closeLoginPrompt,
       products,
-      catalogIsPreview,
       productsLoading,
       reviews,
       customerOrders,
@@ -1730,7 +1695,6 @@ export function StoreProvider({children}: {children: ReactNode}) {
       markAllNotificationsRead,
       saveAddress,
       deleteAddress,
-      publishStarterCatalog,
       saveProduct,
       deleteProduct,
       getProductGallery,
@@ -1759,7 +1723,6 @@ export function StoreProvider({children}: {children: ReactNode}) {
       openLoginPrompt,
       closeLoginPrompt,
       products,
-      catalogIsPreview,
       productsLoading,
       reviews,
       customerOrders,
@@ -1794,7 +1757,6 @@ export function StoreProvider({children}: {children: ReactNode}) {
       markAllNotificationsRead,
       saveAddress,
       deleteAddress,
-      publishStarterCatalog,
       saveProduct,
       deleteProduct,
       getProductGallery,

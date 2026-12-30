@@ -71,14 +71,12 @@ export function AdminPanel({
     isAdmin,
     signOut,
     products,
-    catalogIsPreview,
     adminOrders,
     reviews,
     broadcasts,
     adminMembers,
     addAdminMember,
     removeAdminMember,
-    publishStarterCatalog,
     saveProduct,
     deleteProduct,
     getProductGallery,
@@ -681,15 +679,6 @@ export function AdminPanel({
           </div>
 
           <div className="flex items-center gap-3 shrink-0 pt-0.5">
-            {catalogIsPreview && isAdmin ? (
-              <button
-                type="button"
-                onClick={() => void publishStarterCatalog()}
-                className="hidden sm:inline-flex min-h-[40px] px-4 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#5E1A23] cursor-pointer whitespace-nowrap items-center"
-              >
-                Publish Starter Catalog
-              </button>
-            ) : null}
             <button
               type="button"
               onClick={() => void signOut()}
@@ -824,26 +813,6 @@ export function AdminPanel({
               <span>Alert</span>
             </button>
           </div>
-
-          {catalogIsPreview && isAdmin ? (
-            <div className="bg-[#F3F1ED] border border-[#1F1D1B]/10 p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="font-serif text-[19px] sm:text-2xl font-medium text-[#1F1D1B] leading-snug">
-                  Publish 4 starter bouquets
-                </h2>
-                <p className="mt-0.5 text-[11.5px] sm:text-sm text-[#6B655E] leading-snug">
-                  Save to Firestore to edit prices, stock, and accept reviews.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => void publishStarterCatalog()}
-                className="w-full sm:w-auto min-h-[40px] px-5 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[10.5px] sm:text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#5E1A23] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Publish 4 Listings
-              </button>
-            </div>
-          ) : null}
 
           {/* Recent Orders */}
           <div className="bg-white border border-[#1F1D1B]/10 p-3.5 sm:p-6">
@@ -1443,7 +1412,7 @@ export function AdminPanel({
                             >
                               <Pencil className="w-3.5 h-3.5" strokeWidth={1.6} />
                             </button>
-                            {!catalogIsPreview && isAdmin ? (
+                            {isAdmin ? (
                               <button
                                 type="button"
                                 onClick={(e) => {
@@ -1473,7 +1442,7 @@ export function AdminPanel({
                           <Pencil className="w-3 h-3" strokeWidth={1.7} />
                           <span>Edit</span>
                         </button>
-                        {!catalogIsPreview && isAdmin ? (
+                        {isAdmin ? (
                           <button
                             type="button"
                             onClick={(e) => {
