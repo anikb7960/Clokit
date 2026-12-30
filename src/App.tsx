@@ -10,11 +10,12 @@ import {LoginView} from './components/LoginView';
 import {OrdersView} from './components/OrdersView';
 import {ProductCard} from './components/ProductCard';
 import {ProductDetailPage} from './components/ProductDetailPage';
+import {PWAInstallButton} from './components/PWAInstallButton';
 import {TrackOrderBanner} from './components/TrackOrderBanner';
 import {WishlistView} from './components/WishlistView';
 import {StoreProvider, useStore} from './context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME, STUDIO_IMAGES} from './data/catalog';
-import {useOnlineStatus, usePWAInstall} from './hooks/usePWAInstall';
+import {useOnlineStatus} from './hooks/usePWAInstall';
 import {
   formatTimestamp,
   PRODUCT_CATEGORIES,
@@ -41,7 +42,6 @@ function StoreShell() {
   } = useStore();
 
   const isOnline = useOnlineStatus();
-  const {isInstallable, isInstalled, install} = usePWAInstall();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('shop');
   const [selectedCategory, setSelectedCategory] = useState<'All' | ProductCategory>('All');
@@ -628,15 +628,7 @@ function StoreShell() {
             >
               Login
             </button>
-            {!isInstalled && isInstallable ? (
-              <button
-                type="button"
-                onClick={() => void install()}
-                className="font-medium text-[#7A232E] hover:underline underline-offset-4 cursor-pointer"
-              >
-                Install App
-              </button>
-            ) : null}
+            <PWAInstallButton variant="link" />
           </div>
         </div>
       </footer>

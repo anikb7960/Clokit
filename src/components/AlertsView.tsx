@@ -1,10 +1,9 @@
-import {Bell, Download, Package, Tag} from 'lucide-react';
-import {useState} from 'react';
+import {Bell, Package, Tag} from 'lucide-react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME, DEFAULT_BROADCAST_PREVIEW} from '../data/catalog';
-import {usePWAInstall} from '../hooks/usePWAInstall';
 import {formatTimestamp} from '../types';
 import {GoogleSignInButton} from './GoogleSignInButton';
+import {PWAInstallButton} from './PWAInstallButton';
 
 export function AlertsView({onGoOrders}: {onGoOrders: () => void}) {
   const {
@@ -20,9 +19,6 @@ export function AlertsView({onGoOrders}: {onGoOrders: () => void}) {
     requestPushPermission,
     pushToast,
   } = useStore();
-
-  const {isInstallable, isInstalled, isIOS, install} = usePWAInstall();
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   if (!authReady) {
     return (
@@ -87,26 +83,7 @@ export function AlertsView({onGoOrders}: {onGoOrders: () => void}) {
             </span>
           </button>
 
-          {!isInstalled && isInstallable ? (
-            <button
-              type="button"
-              onClick={() => void install()}
-              className="min-h-[42px] px-4 rounded-none border border-[#7A232E] text-[#7A232E] text-[11px] font-medium uppercase tracking-[0.12em] inline-flex items-center gap-1.5 hover:bg-[#7A232E] hover:text-[#FAF9F7] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5" strokeWidth={1.6} />
-              <span>Install App</span>
-            </button>
-          ) : null}
-
-          {!isInstalled && !isInstallable && isIOS ? (
-            <button
-              type="button"
-              onClick={() => setShowIOSGuide(true)}
-              className="min-h-[42px] px-4 rounded-none border border-[#7A232E] text-[#7A232E] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#7A232E] hover:text-[#FAF9F7] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Add to Home Screen
-            </button>
-          ) : null}
+          <PWAInstallButton variant="outline" className="min-h-[42px]" />
         </div>
       </div>
 
@@ -243,34 +220,6 @@ export function AlertsView({onGoOrders}: {onGoOrders: () => void}) {
           ))}
         </ul>
       </div>
-
-      {showIOSGuide ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1F1D1B]/50 p-4"
-          onClick={() => setShowIOSGuide(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-none bg-[#FAF9F7] border border-[#1F1D1B]/10 p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="font-serif text-2xl font-medium text-[#1F1D1B]">
-              Install on iPhone or iPad
-            </h3>
-            <p className="mt-2.5 text-sm text-[#6B655E] leading-relaxed">
-              1. Tap the <strong>Share</strong> button in Safari.
-              <br />
-              2. Scroll down and select <strong>Add to Home Screen</strong>.
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowIOSGuide(false)}
-              className="mt-5 w-full min-h-[44px] rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] cursor-pointer"
-            >
-              Got it
-            </button>
-          </div>
-        </div>
-      ) : null}
     </section>
   );
 }

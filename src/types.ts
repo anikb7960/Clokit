@@ -88,6 +88,21 @@ export interface Review {
   createdAt?: unknown;
 }
 
+export type SizeTier = 'standard' | 'deluxe' | 'grand';
+
+export interface SizeTierOption {
+  id: SizeTier;
+  label: string;
+  subtitle: string;
+  multiplier: number;
+}
+
+export const SIZE_TIERS: SizeTierOption[] = [
+  {id: 'standard', label: 'Standard', subtitle: 'Classic wrap', multiplier: 1},
+  {id: 'deluxe', label: 'Deluxe', subtitle: 'Fuller bouquet', multiplier: 1.4},
+  {id: 'grand', label: 'Grand', subtitle: 'Statement size', multiplier: 1.85},
+];
+
 export interface CartItem {
   productId: string;
   name: string;
@@ -96,6 +111,7 @@ export interface CartItem {
   category: ProductCategory;
   quantity: number;
   giftNote: string;
+  sizeTier?: SizeTier;
 }
 
 export interface OrderItem {
@@ -194,6 +210,16 @@ export function getEffectivePrice(product: Product): number {
     return product.flashSalePrice;
   }
   return product.price;
+}
+
+export function getSizeTierOption(tier: SizeTier = 'standard'): SizeTierOption {
+  return SIZE_TIERS.find((t) => t.id === tier) ?? SIZE_TIERS[0];
+}
+
+export function getTieredPrice(basePrice: number, tier: SizeTier = 'standard'): number {
+  if (tier === 'standard') return basePrice;
+  const option = getSizeTierOption(tier);
+  return Math.round(basePrice * option.multiplier);
 }
 
 export function formatTimestamp(value: unknown): string {

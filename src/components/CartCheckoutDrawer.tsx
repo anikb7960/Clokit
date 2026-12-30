@@ -18,7 +18,14 @@ import {
 import {useEffect, useState, type FormEvent} from 'react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
-import {formatMoney, LIMITS, type Order, type PaymentMethod, type SavedAddress} from '../types';
+import {
+  formatMoney,
+  getSizeTierOption,
+  LIMITS,
+  type Order,
+  type PaymentMethod,
+  type SavedAddress,
+} from '../types';
 import {GoogleSignInButton} from './GoogleSignInButton';
 
 interface CartCheckoutDrawerProps {
@@ -578,8 +585,11 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                 </p>
 
                 <ul className="divide-y divide-[#1F1D1B]/10">
-                  {cart.map((item) => (
-                    <li key={item.productId} className="py-4 flex gap-3.5">
+                  {cart.map((item) => {
+                    const tier = item.sizeTier || 'standard';
+                    const tierLabel = getSizeTierOption(tier).label;
+                    return (
+                    <li key={`${item.productId}__${tier}`} className="py-4 flex gap-3.5">
                       <img
                         src={item.imageUrl}
                         alt={item.name}
@@ -593,8 +603,8 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                           </h3>
                           <button
                             type="button"
-                            onClick={() => removeFromCart(item.productId)}
-                            aria-label={`Remove ${item.name}`}
+                            onClick={() => removeFromCart(item.productId, tier)}
+                            aria-label={`Remove ${item.name} (${tierLabel})`}
                             className="p-1 text-[#6B655E] hover:text-[#7A232E] cursor-pointer"
                           >
                             <Trash2 className="w-4 h-4" strokeWidth={1.6} />
@@ -602,6 +612,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                         </div>
                         <span className="text-[11px] uppercase tracking-[0.08em] text-[#6B655E] mt-0.5">
                           {item.category}
+                          {item.sizeTier ? ` · ${tierLabel}` : ''}
                         </span>
                         {item.giftNote ? (
                           <span className="text-xs text-[#7A232E] mt-1 truncate">
@@ -613,7 +624,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                           <div className="flex items-center border border-[#1F1D1B]/15 bg-white h-8">
                             <button
                               type="button"
-                              onClick={() => updateCartQuantity(item.productId, item.quantity - 1)}
+                              onClick={() => updateCartQuantity(item.productId, item.quantity - 1, tier)}
                               aria-label="Decrease quantity"
                               className="w-7 h-full flex items-center justify-center hover:bg-[#F3F1ED] cursor-pointer"
                             >
@@ -624,7 +635,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                             </span>
                             <button
                               type="button"
-                              onClick={() => updateCartQuantity(item.productId, item.quantity + 1)}
+                              onClick={() => updateCartQuantity(item.productId, item.quantity + 1, tier)}
                               aria-label="Increase quantity"
                               className="w-7 h-full flex items-center justify-center hover:bg-[#F3F1ED] cursor-pointer"
                             >
@@ -637,7 +648,8 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                         </div>
                       </div>
                     </li>
-                  ))}
+                    );
+                  })}
                 </ul>
               </div>
             )

@@ -18,8 +18,12 @@ import {
   formatMoney,
   formatTimestamp,
   getEffectivePrice,
+  getSizeTierOption,
+  getTieredPrice,
   LIMITS,
+  SIZE_TIERS,
   type Product,
+  type SizeTier,
 } from '../types';
 
 interface ProductDetailPageProps {
@@ -45,6 +49,7 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
   } = useStore();
 
   const [quantity, setQuantity] = useState(1);
+  const [selectedTier, setSelectedTier] = useState<SizeTier>('standard');
   const [giftNote, setGiftNote] = useState('');
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
@@ -57,6 +62,7 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
   useEffect(() => {
     let cancelled = false;
     setQuantity(1);
+    setSelectedTier('standard');
     setGiftNote('');
     setRating(5);
     setComment('');
@@ -90,11 +96,15 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
 
   const isWishlisted = wishlistIds.includes(product.id);
   const productReviews = reviews.filter((r) => r.productId === product.id);
-  const effectivePrice = getEffectivePrice(product);
-  const hasDiscount = effectivePrice < product.price;
+  const baseEffectivePrice = getEffectivePrice(product);
+  const hasDiscount = baseEffectivePrice < product.price;
+  const activeTierOption = getSizeTierOption(selectedTier);
+  const effectivePrice = getTieredPrice(baseEffectivePrice, selectedTier);
+  const regularTierPrice = getTieredPrice(product.price, selectedTier);
+  const lineTotal = effectivePrice * quantity;
   const outOfStock = product.stock <= 0;
   const skuLabel = product.id.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 14);
-  const freeShipping = effectivePrice * quantity >= 999;
+  const freeShipping = lineTotal >= 999;
 
   const metaItems: Array<{label: string; className?: string; hideOnMobile?: boolean}> = [
     {label: 'Handmade'},
@@ -112,24 +122,24 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
   const handleBuyNow = () => {
     if (!user) {
       openLoginPrompt('Sign in with your Google account to buy this bouquet and continue to checkout.', () => {
-        addToCart(product, quantity, giftNote);
+        addToCart(product, quantity, giftNote, selectedTier);
         openCheckout();
       });
       return;
     }
-    addToCart(product, quantity, giftNote);
+    addToCart(product, quantity, giftNote, selectedTier);
     openCheckout();
   };
 
   const handleAddToBag = () => {
     if (!user) {
       openLoginPrompt('Sign in with your Google account to add this bouquet to your bag.', () => {
-        addToCart(product, quantity, giftNote);
+        addToCart(product, quantity, giftNote, selectedTier);
         setCartOpen(true);
       });
       return;
     }
-    addToCart(product, quantity, giftNote);
+    addToCart(product, quantity, giftNote, selectedTier);
     setCartOpen(true);
   };
 
@@ -318,7 +328,7 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
               </span>
               {hasDiscount ? (
                 <span className="block text-[11px] sm:text-xs text-[#6B655E] line-through mt-0.5">
-                  {formatMoney(product.price)}
+                  {formatMoney(regularTierPrice)}
                 </span>
               ) : null}
             </div>
@@ -339,6 +349,57 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
             <span className="text-[#6B655E] text-right">
               {freeShipping ? 'Free pan-India shipping' : 'Free shipping over ₹999'}
             </span>
+          </div>
+
+          {/* Bouquet Size Tier Selector */}
+          <div className="pt-1 space-y-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E]">
+                Bouquet Size
+              </span>
+              <span className="text-[11px] text-[#6B655E]">
+                {activeTierOption.label} · {activeTierOption.subtitle}
+              </span>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Bouquet size tier"
+              className="grid grid-cols-3 gap-2"
+            >
+              {SIZE_TIERS.map((tier) => {
+                const selected = selectedTier === tier.id;
+                const tierPrice = getTieredPrice(baseEffectivePrice, tier.id);
+                const priceDiff = tierPrice - baseEffectivePrice;
+                return (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => setSelectedTier(tier.id)}
+                    className={`px-2.5 py-2.5 sm:px-3 sm:py-3 rounded-none border text-left transition-colors cursor-pointer ${
+                      selected
+                        ? 'border-[#7A232E] bg-[#7A232E]/[0.04]'
+                        : 'border-[#E6E1D9] bg-white hover:border-[#1F1D1B]/35'
+                    }`}
+                  >
+                    <span
+                      className={`block text-[11px] font-medium uppercase tracking-[0.09em] ${
+                        selected ? 'text-[#7A232E]' : 'text-[#1F1D1B]'
+                      }`}
+                    >
+                      {tier.label}
+                    </span>
+                    <span className="block mt-1 font-mono text-[13.5px] sm:text-sm font-medium text-[#1F1D1B] tabular-nums">
+                      {formatMoney(tierPrice)}
+                    </span>
+                    <span className="block mt-0.5 font-mono text-[10px] text-[#6B655E] tabular-nums">
+                      {priceDiff === 0 ? 'Base' : `+${formatMoney(priceDiff)}`}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Side-by-side Primary Action Buttons */}
@@ -371,9 +432,16 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
 
             {/* Quantity Selector */}
             <div className="pt-2 flex items-center justify-between gap-4">
-              <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E]">
-                Quantity
-              </span>
+              <div>
+                <span className="block text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E]">
+                  Quantity
+                </span>
+                {quantity > 1 ? (
+                  <span className="block font-mono text-[11.5px] text-[#1F1D1B] tabular-nums mt-0.5">
+                    Total {formatMoney(lineTotal)}
+                  </span>
+                ) : null}
+              </div>
               <div className="flex items-center justify-between border border-[#E6E1D9] bg-white h-10 w-32">
                 <button
                   type="button"
@@ -440,9 +508,15 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
                 </div>
               ) : null}
               <div className="py-2.5 lg:py-3 flex justify-between gap-4">
+                <dt className="text-[#6B655E] shrink-0">Selected Size</dt>
+                <dd className="text-[#1F1D1B] font-medium text-right">
+                  {activeTierOption.label} ({activeTierOption.subtitle})
+                </dd>
+              </div>
+              <div className="py-2.5 lg:py-3 flex justify-between gap-4">
                 <dt className="text-[#6B655E] shrink-0">Regular Price</dt>
                 <dd className="font-mono text-[#1F1D1B] text-right tabular-nums">
-                  {formatMoney(product.price)}
+                  {formatMoney(regularTierPrice)}
                 </dd>
               </div>
               {hasDiscount ? (

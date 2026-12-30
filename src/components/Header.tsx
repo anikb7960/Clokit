@@ -10,6 +10,7 @@ import {
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
 import type {ActiveTab, AdminSection} from '../types';
+import {PWAInstallButton} from './PWAInstallButton';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -49,7 +50,7 @@ export function Header({
     <>
       {/* Strict 3-zone heritage boutique top navigation bar */}
       <header className="sticky top-0 z-30 h-16 bg-[#FAF9F7]/95 backdrop-blur-md border-b border-[#1F1D1B]/10">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-6">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-3 lg:gap-6">
           {/* Zone 1: Uploaded Clockit brand logo */}
           <button
             type="button"
@@ -70,7 +71,7 @@ export function Header({
           {/* Zone 2: Desktop single-line uppercase navigation links */}
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-9 text-[11px] font-medium uppercase tracking-[0.14em] text-[#6B655E]"
+            className="hidden md:flex items-center gap-5 lg:gap-9 text-[11px] font-medium uppercase tracking-[0.14em] text-[#6B655E]"
           >
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
@@ -96,16 +97,19 @@ export function Header({
             })}
           </nav>
 
-          {/* Zone 3: Sharp primary bag button */}
-          <button
-            type="button"
-            onClick={() => setCartOpen(true)}
-            className="min-h-[40px] px-4 py-2 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] flex items-center gap-2 hover:bg-[#5E1A23] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7A232E] focus-visible:ring-offset-2 focus-visible:ring-offset-[#FAF9F7]"
-            aria-label={`Open shopping bag with ${cartCount} items`}
-          >
-            <ShoppingBag className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-            <span className="font-mono tabular-nums tracking-normal">Bag ({cartCount})</span>
-          </button>
+          {/* Zone 3: Install App button (left of Bag, learnora.in style) + primary bag button */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <PWAInstallButton variant="header" />
+            <button
+              type="button"
+              onClick={() => setCartOpen(true)}
+              className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 py-2 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] flex items-center gap-1.5 sm:gap-2 hover:bg-[#5E1A23] active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7A232E] focus-visible:ring-offset-2 focus-visible:ring-offset-[#FAF9F7]"
+              aria-label={`Open shopping bag with ${cartCount} items`}
+            >
+              <ShoppingBag className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+              <span className="font-mono tabular-nums tracking-normal">Bag ({cartCount})</span>
+            </button>
+          </div>
         </div>
       </header>
 

@@ -44,6 +44,8 @@ import {
 } from '../firebase';
 import {
   getEffectivePrice,
+  getSizeTierOption,
+  getTieredPrice,
   LIMITS,
   type BroadcastKind,
   type BroadcastNotification,
@@ -57,6 +59,7 @@ import {
   type ProductImage,
   type Review,
   type SavedAddress,
+  type SizeTier,
   type UserNotification,
 } from '../types';
 import {isValidImageSrc, shrinkCoverImageIfNeeded} from '../utils/imageCompress';
@@ -164,9 +167,9 @@ interface StoreContextValue {
   setCartOpen: (open: boolean) => void;
   cartInitialStep: 'bag' | 'checkout';
   openCheckout: () => void;
-  addToCart: (product: Product, quantity?: number, giftNote?: string) => void;
-  updateCartQuantity: (productId: string, quantity: number) => void;
-  removeFromCart: (productId: string) => void;
+  addToCart: (product: Product, quantity?: number, giftNote?: string, sizeTier?: SizeTier) => void;
+  updateCartQuantity: (productId: string, quantity: number, sizeTier?: SizeTier) => void;
+  removeFromCart: (productId: string, sizeTier?: SizeTier) => void;
   clearCart: () => void;
 
   // Push Notifications & Toasts
@@ -957,20 +960,26 @@ export function StoreProvider({children}: {children: ReactNode}) {
 
   // Cart actions (strictly require signed-in user; open Login popup otherwise)
   const addToCart = useCallback(
-    (product: Product, quantity = 1, giftNote = '') => {
+    (product: Product, quantity = 1, giftNote = '', sizeTier: SizeTier = 'standard') => {
       if (!auth.currentUser) {
         openLoginPrompt('Sign in with your Google account to add bouquets to your bag.', () => {
-          addToCart(product, quantity, giftNote);
+          addToCart(product, quantity, giftNote, sizeTier);
         });
         return;
       }
-      const price = getEffectivePrice(product);
+      const tierOption = getSizeTierOption(sizeTier);
+      const price = getTieredPrice(getEffectivePrice(product), sizeTier);
       setCart((prev) => {
-        const idx = prev.findIndex((item) => item.productId === product.id);
+        const idx = prev.findIndex(
+          (item) =>
+            item.productId === product.id && (item.sizeTier || 'standard') === sizeTier,
+        );
         if (idx >= 0) {
           const updated = [...prev];
           updated[idx] = {
             ...updated[idx],
+            price,
+            sizeTier,
             quantity: Math.min(20, updated[idx].quantity + quantity),
             giftNote: giftNote.trim().slice(0, LIMITS.NOTE_MAX) || updated[idx].giftNote,
           };
@@ -986,27 +995,34 @@ export function StoreProvider({children}: {children: ReactNode}) {
             category: product.category,
             quantity: Math.max(1, Math.min(20, quantity)),
             giftNote: giftNote.trim().slice(0, LIMITS.NOTE_MAX),
+            sizeTier,
           },
         ];
       });
-      pushToast('Added to bag', product.name, 'success');
+      pushToast(
+        'Added to bag',
+        sizeTier === 'standard' ? product.name : `${product.name} · ${tierOption.label}`,
+        'success',
+      );
     },
     [openLoginPrompt, pushToast],
   );
 
   const updateCartQuantity = useCallback(
-    (productId: string, quantity: number) => {
+    (productId: string, quantity: number, sizeTier: SizeTier = 'standard') => {
       if (!auth.currentUser) {
         openLoginPrompt('Sign in with your Google account to update your bag.');
         return;
       }
+      const matchesLine = (item: CartItem) =>
+        item.productId === productId && (item.sizeTier || 'standard') === sizeTier;
       if (quantity <= 0) {
-        setCart((prev) => prev.filter((item) => item.productId !== productId));
+        setCart((prev) => prev.filter((item) => !matchesLine(item)));
         return;
       }
       setCart((prev) =>
         prev.map((item) =>
-          item.productId === productId ? {...item, quantity: Math.min(20, quantity)} : item,
+          matchesLine(item) ? {...item, quantity: Math.min(20, quantity)} : item,
         ),
       );
     },
@@ -1014,12 +1030,17 @@ export function StoreProvider({children}: {children: ReactNode}) {
   );
 
   const removeFromCart = useCallback(
-    (productId: string) => {
+    (productId: string, sizeTier: SizeTier = 'standard') => {
       if (!auth.currentUser) {
         openLoginPrompt('Sign in with your Google account to update your bag.');
         return;
       }
-      setCart((prev) => prev.filter((item) => item.productId !== productId));
+      setCart((prev) =>
+        prev.filter(
+          (item) =>
+            !(item.productId === productId && (item.sizeTier || 'standard') === sizeTier),
+        ),
+      );
     },
     [openLoginPrompt],
   );
@@ -1124,14 +1145,18 @@ export function StoreProvider({children}: {children: ReactNode}) {
         total,
         status: 'confirmed' as OrderStatus,
         trackingNumber: '',
-        items: cart.slice(0, LIMITS.MAX_ORDER_ITEMS).map((item) => ({
-          productId: item.productId,
-          name: item.name,
-          unitPrice: Number(item.price),
-          quantity: Math.max(1, Math.round(item.quantity)),
-          imageUrl: item.imageUrl,
-          giftNote: String(item.giftNote || '').slice(0, LIMITS.NOTE_MAX),
-        })),
+        items: cart.slice(0, LIMITS.MAX_ORDER_ITEMS).map((item) => {
+          const tier = item.sizeTier || 'standard';
+          const tierLabel = tier !== 'standard' ? ` (${getSizeTierOption(tier).label})` : '';
+          return {
+            productId: item.productId,
+            name: `${item.name}${tierLabel}`.slice(0, LIMITS.NAME_MAX + 20),
+            unitPrice: Number(item.price),
+            quantity: Math.max(1, Math.round(item.quantity)),
+            imageUrl: item.imageUrl,
+            giftNote: String(item.giftNote || '').slice(0, LIMITS.NOTE_MAX),
+          };
+        }),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };

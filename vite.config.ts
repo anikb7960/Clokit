@@ -18,11 +18,13 @@ export default defineConfig(() => {
           name: 'Clockit — Handmade Flowers',
           short_name: 'Clockit',
           description: 'Handcrafted chenille and velvet artificial flower bouquets from Clockit with secure checkout, order tracking, and flash sale alerts.',
-          theme_color: '#7A232E',
+          theme_color: '#FAF9F7',
           background_color: '#FAF9F7',
           display: 'standalone',
+          orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
+          categories: ['shopping', 'lifestyle'],
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -45,6 +47,12 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//],
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
             {
