@@ -1,6 +1,6 @@
 import {Flower2, Heart} from 'lucide-react';
 import {useState} from 'react';
-import {formatMoney, getEffectivePrice, type Product} from '../types';
+import {formatMoney, type Product} from '../types';
 
 interface ProductCardProps {
   product: Product;
@@ -18,10 +18,8 @@ export function ProductCard({
   onToggleWishlist,
 }: ProductCardProps) {
   const [imgError, setImgError] = useState(false);
-  const effectivePrice = getEffectivePrice(product);
-  const hasDiscount = effectivePrice < product.price;
   const outOfStock = product.stock <= 0;
-  const metaRight = hasDiscount ? 'Flash Sale' : product.tag || '';
+  const metaRight = product.tag || '';
 
   return (
     <article className="group flex flex-col h-full">
@@ -81,9 +79,7 @@ export function ProductCard({
           {metaRight ? (
             <>
               {' '}·{' '}
-              <span className={hasDiscount ? 'text-[#7A232E] font-medium' : ''}>
-                {metaRight}
-              </span>
+              <span>{metaRight}</span>
             </>
           ) : null}
         </p>
@@ -98,13 +94,8 @@ export function ProductCard({
 
         <div className="mt-1 flex items-baseline gap-2 font-mono tabular-nums">
           <span className="text-[13px] sm:text-[14px] font-normal text-[#1F1D1B]">
-            {formatMoney(effectivePrice)}
+            {formatMoney(product.price)}
           </span>
-          {hasDiscount ? (
-            <span className="text-[11px] text-[#6B655E] line-through">
-              {formatMoney(product.price)}
-            </span>
-          ) : null}
         </div>
 
         {/* Bottom dual action row: Solid charcoal Add + Outlined View */}

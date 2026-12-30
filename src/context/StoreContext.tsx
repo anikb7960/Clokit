@@ -103,8 +103,8 @@ interface ProductInput {
   materials: string;
   dimensions: string;
   price: number;
-  flashSalePrice: number;
-  isFlashSale: boolean;
+  flashSalePrice?: number;
+  isFlashSale?: boolean;
   stock: number;
   imageUrl: string;
   galleryUrls?: string[];
@@ -559,7 +559,6 @@ export function StoreProvider({children}: {children: ReactNode}) {
       const pq = query(collection(db, 'products'), limit(50));
       const snap = await getDocs(pq);
       const list = snap.docs.map((d) => d.data() as Product);
-      list.sort((a, b) => Number(b.isFlashSale) - Number(a.isFlashSale));
       setFirestoreProducts(list);
     } catch (err) {
       if (isTransientOfflineError(err)) {
@@ -1355,8 +1354,8 @@ export function StoreProvider({children}: {children: ReactNode}) {
         materials: input.materials.trim().slice(0, LIMITS.MATERIALS_MAX),
         dimensions: input.dimensions.trim().slice(0, LIMITS.DIMENSIONS_MAX),
         price: Number(input.price),
-        flashSalePrice: Number(input.isFlashSale ? input.flashSalePrice : input.price),
-        isFlashSale: Boolean(input.isFlashSale),
+        flashSalePrice: Number(input.price),
+        isFlashSale: false,
         stock: Math.max(0, Math.round(input.stock)),
         imageUrl: coverUrl,
         tag: input.tag.trim().slice(0, LIMITS.TAG_MAX),

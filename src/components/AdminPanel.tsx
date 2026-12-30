@@ -96,7 +96,7 @@ export function AdminPanel({
   };
   const [showMobileProductForm, setShowMobileProductForm] = useState(false);
   const [orderFilter, setOrderFilter] = useState<'all' | OrderStatus>('all');
-  const [productFilter, setProductFilter] = useState<'all' | 'flash' | 'low' | 'hidden'>('all');
+  const [productFilter, setProductFilter] = useState<'all' | 'low' | 'hidden'>('all');
 
   // Product form state
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
@@ -106,8 +106,6 @@ export function AdminPanel({
   const [pMaterials, setPMaterials] = useState('');
   const [pDimensions, setPDimensions] = useState('');
   const [pPrice, setPPrice] = useState('899');
-  const [pFlashPrice, setPFlashPrice] = useState('749');
-  const [pIsFlashSale, setPIsFlashSale] = useState(false);
   const [pStock, setPStock] = useState('10');
   const [pImages, setPImages] = useState<string[]>([]);
   const [pImageUrlDraft, setPImageUrlDraft] = useState('');
@@ -257,14 +255,12 @@ export function AdminPanel({
   }, [adminOrders, orderFilter]);
 
   const productFilterCounts = useMemo(() => {
-    const flash = products.filter((p) => p.isFlashSale).length;
     const low = products.filter((p) => p.stock <= 3).length;
     const hidden = products.filter((p) => !p.active).length;
-    return {all: products.length, flash, low, hidden};
+    return {all: products.length, low, hidden};
   }, [products]);
 
   const filteredProducts = useMemo(() => {
-    if (productFilter === 'flash') return products.filter((p) => p.isFlashSale);
     if (productFilter === 'low') return products.filter((p) => p.stock <= 3);
     if (productFilter === 'hidden') return products.filter((p) => !p.active);
     return products;
@@ -327,8 +323,6 @@ export function AdminPanel({
     setPMaterials('');
     setPDimensions('');
     setPPrice('899');
-    setPFlashPrice('749');
-    setPIsFlashSale(false);
     setPStock('10');
     setPImages([]);
     setPImageUrlDraft('');
@@ -365,8 +359,6 @@ export function AdminPanel({
     setPMaterials(product.materials || '');
     setPDimensions(product.dimensions || '');
     setPPrice(String(product.price));
-    setPFlashPrice(String(product.flashSalePrice || product.price));
-    setPIsFlashSale(product.isFlashSale);
     setPStock(String(product.stock));
     setPImages([product.imageUrl]);
     setPImageUrlDraft('');
@@ -483,13 +475,8 @@ export function AdminPanel({
       return;
     }
     const numPrice = Number(pPrice);
-    const numFlash = Number(pFlashPrice);
     if (!Number.isFinite(numPrice) || numPrice <= 0) {
       setProductError('Please enter a valid positive price.');
-      return;
-    }
-    if (pIsFlashSale && (!Number.isFinite(numFlash) || numFlash <= 0 || numFlash >= numPrice)) {
-      setProductError('Flash sale price must be lower than the regular price.');
       return;
     }
     setProductSaving(true);
@@ -502,8 +489,8 @@ export function AdminPanel({
         materials: pMaterials,
         dimensions: pDimensions,
         price: numPrice,
-        flashSalePrice: numFlash,
-        isFlashSale: pIsFlashSale,
+        flashSalePrice: numPrice,
+        isFlashSale: false,
         stock: Number(pStock),
         imageUrl: pImages[0],
         galleryUrls: pImages,
@@ -678,39 +665,41 @@ export function AdminPanel({
 
   return (
     <section className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-10 pt-3.5 pb-6 sm:py-12 space-y-3.5 sm:space-y-7">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-3 pb-3 sm:pb-6 border-b border-[#1F1D1B]/10">
-        <div className="min-w-0">
-          <p className="text-[9.5px] sm:text-[11px] font-medium uppercase tracking-[0.16em] text-[#7A232E]">
-            Boutique Management
-          </p>
-          <h1 className="mt-0.5 font-serif text-[25px] sm:text-4xl font-medium text-[#1F1D1B] leading-[1.08]">
-            Studio Admin
-          </h1>
-          <p className="mt-0.5 text-[11.5px] sm:text-sm text-[#6B655E] truncate">
-            {user?.email || 'Authorized Admin'}
-          </p>
-        </div>
+      {/* Header (Home / Overview only) */}
+      {section === 'overview' ? (
+        <div className="flex items-start justify-between gap-3 pb-3 sm:pb-6 border-b border-[#1F1D1B]/10">
+          <div className="min-w-0">
+            <p className="text-[9.5px] sm:text-[11px] font-medium uppercase tracking-[0.16em] text-[#7A232E]">
+              Boutique Management
+            </p>
+            <h1 className="mt-0.5 font-serif text-[25px] sm:text-4xl font-medium text-[#1F1D1B] leading-[1.08]">
+              Studio Admin
+            </h1>
+            <p className="mt-0.5 text-[11.5px] sm:text-sm text-[#6B655E] truncate">
+              {user?.email || 'Authorized Admin'}
+            </p>
+          </div>
 
-        <div className="flex items-center gap-3 shrink-0 pt-0.5">
-          {catalogIsPreview && isAdmin ? (
+          <div className="flex items-center gap-3 shrink-0 pt-0.5">
+            {catalogIsPreview && isAdmin ? (
+              <button
+                type="button"
+                onClick={() => void publishStarterCatalog()}
+                className="hidden sm:inline-flex min-h-[40px] px-4 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#5E1A23] cursor-pointer whitespace-nowrap items-center"
+              >
+                Publish Starter Catalog
+              </button>
+            ) : null}
             <button
               type="button"
-              onClick={() => void publishStarterCatalog()}
-              className="hidden sm:inline-flex min-h-[40px] px-4 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#5E1A23] cursor-pointer whitespace-nowrap items-center"
+              onClick={() => void signOut()}
+              className="min-h-[36px] flex items-center text-[10.5px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#6B655E] hover:text-[#7A232E] underline underline-offset-4 cursor-pointer"
             >
-              Publish Starter Catalog
+              Sign out
             </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => void signOut()}
-            className="min-h-[36px] flex items-center text-[10.5px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#6B655E] hover:text-[#7A232E] underline underline-offset-4 cursor-pointer"
-          >
-            Sign out
-          </button>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* Desktop Underlined Tabs (mobile navigation sits in the fixed bottom bar) */}
       <nav
@@ -843,7 +832,7 @@ export function AdminPanel({
                   Publish 4 starter bouquets
                 </h2>
                 <p className="mt-0.5 text-[11.5px] sm:text-sm text-[#6B655E] leading-snug">
-                  Save to Firestore to edit prices, stock, flash sales, and accept reviews.
+                  Save to Firestore to edit prices, stock, and accept reviews.
                 </p>
               </div>
               <button
@@ -1129,43 +1118,20 @@ export function AdminPanel({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={labelCls}>Price (₹)</label>
-                <input
-                  type="number"
-                  step="1"
-                  min="1"
-                  required
-                  value={pPrice}
-                  onChange={(e) => setPPrice(e.target.value)}
-                  className={`${inputCls} font-mono tabular-nums`}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>Flash Sale Price (₹)</label>
-                <input
-                  type="number"
-                  step="1"
-                  min="1"
-                  value={pFlashPrice}
-                  onChange={(e) => setPFlashPrice(e.target.value)}
-                  disabled={!pIsFlashSale}
-                  className={`${inputCls} font-mono tabular-nums disabled:bg-[#F3F1ED] disabled:text-[#6B655E]`}
-                />
-              </div>
+            <div>
+              <label className={labelCls}>Price (₹)</label>
+              <input
+                type="number"
+                step="1"
+                min="1"
+                required
+                value={pPrice}
+                onChange={(e) => setPPrice(e.target.value)}
+                className={`${inputCls} font-mono tabular-nums`}
+              />
             </div>
 
             <div className="flex flex-wrap items-center gap-5 text-xs text-[#3F3A35]">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={pIsFlashSale}
-                  onChange={(e) => setPIsFlashSale(e.target.checked)}
-                  className="accent-[#7A232E] w-4 h-4"
-                />
-                <span>Flash sale active</span>
-              </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1359,11 +1325,6 @@ export function AdminPanel({
                   [
                     {id: 'all', label: `All (${productFilterCounts.all})`, show: true},
                     {
-                      id: 'flash',
-                      label: `Flash Sale (${productFilterCounts.flash})`,
-                      show: productFilterCounts.flash > 0,
-                    },
-                    {
                       id: 'low',
                       label: `Low Stock (${productFilterCounts.low})`,
                       show: productFilterCounts.low > 0,
@@ -1373,7 +1334,7 @@ export function AdminPanel({
                       label: `Hidden (${productFilterCounts.hidden})`,
                       show: productFilterCounts.hidden > 0,
                     },
-                  ] as {id: 'all' | 'flash' | 'low' | 'hidden'; label: string; show: boolean}[]
+                  ] as {id: 'all' | 'low' | 'hidden'; label: string; show: boolean}[]
                 )
                   .filter((chip) => chip.show)
                   .map((chip) => {
@@ -1419,9 +1380,6 @@ export function AdminPanel({
             ) : (
               <div className="bg-white border border-[#1F1D1B]/10 divide-y divide-[#1F1D1B]/10 lg:bg-transparent lg:border-0 lg:divide-y-0 lg:space-y-3">
                 {filteredProducts.map((p) => {
-                  const hasFlash =
-                    p.isFlashSale && p.flashSalePrice != null && p.flashSalePrice < p.price;
-                  const displayPrice = hasFlash ? p.flashSalePrice! : p.price;
                   return (
                     <div
                       key={p.id}
@@ -1434,11 +1392,7 @@ export function AdminPanel({
                           alt={p.name}
                           className={`w-full h-full object-cover ${!p.active ? 'opacity-50' : ''}`}
                         />
-                        {hasFlash ? (
-                          <span className="absolute inset-x-0 bottom-0 py-0.5 bg-[#7A232E] text-[#FAF9F7] text-[8px] font-medium uppercase tracking-[0.1em] text-center">
-                            Sale
-                          </span>
-                        ) : !p.active ? (
+                        {!p.active ? (
                           <span className="absolute inset-x-0 bottom-0 py-0.5 bg-[#1F1D1B]/80 text-[#FAF9F7] text-[8px] font-medium uppercase tracking-[0.1em] text-center">
                             Hidden
                           </span>
@@ -1448,14 +1402,6 @@ export function AdminPanel({
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 text-[9.5px] sm:text-[10px] uppercase tracking-[0.09em] text-[#6B655E] leading-tight">
                           <span className="truncate">{p.category}</span>
-                          {hasFlash ? (
-                            <>
-                              <span aria-hidden="true" className="text-[#1F1D1B]/25">
-                                ·
-                              </span>
-                              <span className="text-[#7A232E] font-medium shrink-0">Flash</span>
-                            </>
-                          ) : null}
                           {!p.active ? (
                             <>
                               <span aria-hidden="true" className="text-[#1F1D1B]/25">
@@ -1473,13 +1419,8 @@ export function AdminPanel({
                         <div className="mt-1.5 flex items-center justify-between gap-2">
                           <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 min-w-0">
                             <span className="font-mono text-[13.5px] sm:text-sm font-medium text-[#1F1D1B] tabular-nums">
-                              {formatMoney(displayPrice)}
+                              {formatMoney(p.price)}
                             </span>
-                            {hasFlash ? (
-                              <span className="font-mono text-[10.5px] sm:text-[11px] text-[#6B655E] line-through tabular-nums">
-                                {formatMoney(p.price)}
-                              </span>
-                            ) : null}
                             <span
                               className={`font-mono text-[10.5px] sm:text-[11px] tabular-nums ${
                                 p.stock <= 3 ? 'text-[#7A232E] font-medium' : 'text-[#6B655E]'

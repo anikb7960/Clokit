@@ -4,7 +4,6 @@ import {useStore} from '../context/StoreContext';
 import {
   formatMoney,
   formatTimestamp,
-  getEffectivePrice,
   LIMITS,
   type Product,
 } from '../types';
@@ -50,8 +49,6 @@ export function ProductDetailModal({product, onClose}: ProductDetailModalProps) 
 
   const isWishlisted = wishlistIds.includes(product.id);
   const productReviews = reviews.filter((r) => r.productId === product.id);
-  const effectivePrice = getEffectivePrice(product);
-  const hasDiscount = effectivePrice < product.price;
   const outOfStock = product.stock <= 0;
 
   const handleAddAndOpen = () => {
@@ -130,11 +127,7 @@ export function ProductDetailModal({product, onClose}: ProductDetailModalProps) 
             <div className="p-5 sm:p-8 flex flex-col gap-6 pb-8">
               <div>
                 <div className="flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-[0.1em] text-[#6B655E]">
-                  {hasDiscount ? (
-                    <span className="text-[#7A232E] font-medium">Flash Sale</span>
-                  ) : (
-                    <span>{product.tag || 'Handmade Edition'}</span>
-                  )}
+                  <span>{product.tag || 'Handmade Edition'}</span>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono normal-case tracking-normal tabular-nums">
                     {outOfStock ? 'Out of stock' : `${product.stock} available`}
@@ -175,13 +168,8 @@ export function ProductDetailModal({product, onClose}: ProductDetailModalProps) 
 
                 <div className="mt-3 flex items-baseline gap-3 font-mono tabular-nums">
                   <span className="text-2xl font-medium text-[#1F1D1B]">
-                    {formatMoney(effectivePrice)}
+                    {formatMoney(product.price)}
                   </span>
-                  {hasDiscount ? (
-                    <span className="text-sm text-[#6B655E] line-through">
-                      {formatMoney(product.price)}
-                    </span>
-                  ) : null}
                 </div>
 
                 <p className="mt-4 text-[14.5px] text-[#3F3A35] leading-relaxed">
@@ -274,7 +262,7 @@ export function ProductDetailModal({product, onClose}: ProductDetailModalProps) 
                     <span>
                       Add to Bag ·{' '}
                       <span className="font-mono tracking-normal tabular-nums">
-                        {formatMoney(effectivePrice * quantity)}
+                        {formatMoney(product.price * quantity)}
                       </span>
                     </span>
                   )}
@@ -444,7 +432,7 @@ export function ProductDetailModal({product, onClose}: ProductDetailModalProps) 
               <span>
                 Add ·{' '}
                 <span className="font-mono tracking-normal tabular-nums">
-                  {formatMoney(effectivePrice * quantity)}
+                  {formatMoney(product.price * quantity)}
                 </span>
               </span>
             )}

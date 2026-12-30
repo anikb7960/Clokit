@@ -17,7 +17,6 @@ import {GiftCardPreview} from './GiftCardPreview';
 import {
   formatMoney,
   formatTimestamp,
-  getEffectivePrice,
   getSizeTierOption,
   getTieredPrice,
   LIMITS,
@@ -96,11 +95,9 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
 
   const isWishlisted = wishlistIds.includes(product.id);
   const productReviews = reviews.filter((r) => r.productId === product.id);
-  const baseEffectivePrice = getEffectivePrice(product);
-  const hasDiscount = baseEffectivePrice < product.price;
   const activeTierOption = getSizeTierOption(selectedTier);
-  const effectivePrice = getTieredPrice(baseEffectivePrice, selectedTier);
-  const regularTierPrice = getTieredPrice(product.price, selectedTier);
+  const effectivePrice = getTieredPrice(product.price, selectedTier);
+  const regularTierPrice = effectivePrice;
   const lineTotal = effectivePrice * quantity;
   const outOfStock = product.stock <= 0;
   const skuLabel = product.id.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 14);
@@ -109,11 +106,7 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
   const metaItems: Array<{label: string; className?: string; hideOnMobile?: boolean}> = [
     {label: 'Handmade'},
     {label: product.category},
-    ...(hasDiscount
-      ? [{label: 'Flash Sale', className: 'text-[#7A232E] font-medium'}]
-      : product.tag
-        ? [{label: product.tag}]
-        : []),
+    ...(product.tag ? [{label: product.tag}] : []),
     ...(skuLabel
       ? [{label: skuLabel, className: 'font-mono', hideOnMobile: true}]
       : []),
@@ -326,11 +319,6 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
               <span className="block text-[19px] sm:text-[22px] lg:text-[24px] font-medium text-[#1F1D1B]">
                 {formatMoney(effectivePrice)}
               </span>
-              {hasDiscount ? (
-                <span className="block text-[11px] sm:text-xs text-[#6B655E] line-through mt-0.5">
-                  {formatMoney(regularTierPrice)}
-                </span>
-              ) : null}
             </div>
           </div>
 
@@ -368,8 +356,8 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
             >
               {SIZE_TIERS.map((tier) => {
                 const selected = selectedTier === tier.id;
-                const tierPrice = getTieredPrice(baseEffectivePrice, tier.id);
-                const priceDiff = tierPrice - baseEffectivePrice;
+                const tierPrice = getTieredPrice(product.price, tier.id);
+                const priceDiff = tierPrice - product.price;
                 return (
                   <button
                     key={tier.id}
@@ -519,14 +507,6 @@ export function ProductDetailPage({product, onBack}: ProductDetailPageProps) {
                   {formatMoney(regularTierPrice)}
                 </dd>
               </div>
-              {hasDiscount ? (
-                <div className="py-2.5 lg:py-3 flex justify-between gap-4">
-                  <dt className="text-[#6B655E] shrink-0">Flash Sale Price</dt>
-                  <dd className="font-mono font-medium text-[#7A232E] text-right tabular-nums">
-                    {formatMoney(effectivePrice)}
-                  </dd>
-                </div>
-              ) : null}
               <div className="py-2.5 lg:py-3 flex justify-between gap-4">
                 <dt className="text-[#6B655E] shrink-0">Stock Available</dt>
                 <dd className="font-mono text-[#1F1D1B] text-right tabular-nums">

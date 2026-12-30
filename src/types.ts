@@ -201,14 +201,6 @@ export function formatMoney(amount: number): string {
 }
 
 export function getEffectivePrice(product: Product): number {
-  if (
-    product.isFlashSale &&
-    typeof product.flashSalePrice === 'number' &&
-    product.flashSalePrice > 0 &&
-    product.flashSalePrice < product.price
-  ) {
-    return product.flashSalePrice;
-  }
   return product.price;
 }
 
