@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import express, {type Request, type Response} from 'express';
+import fs from 'fs';
+import path from 'path';
 
 dotenv.config();
 
@@ -537,6 +539,529 @@ apiApp.post('/api/payments/paypal-order', async (req: Request, res: Response) =>
   } catch (err) {
     console.error('PayPal API error:', err);
     res.status(502).json({error: 'Unable to reach PayPal service.'});
+  }
+});
+
+// ---- Delivery Partner Integration (Shiprocket Multi-Courier Aggregator) ----
+const BOOTSTRAPPED_ADMIN_EMAIL = 'anikb7960@gmail.com';
+const BOOTSTRAPPED_ADMIN_UIDS = new Set(['jEB3E99gg0bNFpETOpq8AbMgdTp2']);
+
+interface FirebasePublicConfig {
+  projectId: string;
+  apiKey: string;
+  firestoreDatabaseId: string;
+}
+
+function getFirebasePublicConfig(): FirebasePublicConfig | null {
+  if (
+    process.env.FIREBASE_PROJECT_ID &&
+    process.env.FIREBASE_API_KEY &&
+    process.env.FIREBASE_DATABASE_ID
+  ) {
+    return {
+      projectId: process.env.FIREBASE_PROJECT_ID,
+      apiKey: process.env.FIREBASE_API_KEY,
+      firestoreDatabaseId: process.env.FIREBASE_DATABASE_ID,
+    };
+  }
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Partial<FirebasePublicConfig>;
+    if (raw.projectId && raw.apiKey && raw.firestoreDatabaseId) {
+      return {
+        projectId: raw.projectId,
+        apiKey: raw.apiKey,
+        firestoreDatabaseId: raw.firestoreDatabaseId,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function verifyFirebaseAdminRequest(authHeader?: string): Promise<{uid: string; email: string} | null> {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length > 4096) return null;
+
+  const cfg = getFirebasePublicConfig();
+  if (!cfg) return null;
+
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(cfg.apiKey)}`,
+      {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({idToken}),
+      },
+    );
+    if (!lookupRes.ok) return null;
+    const data = (await lookupRes.json()) as {
+      users?: Array<{localId?: string; email?: string; emailVerified?: boolean}>;
+    };
+    const account = data.users?.[0];
+    if (!account?.localId) return null;
+
+    const uid = account.localId;
+    const email = String(account.email || '').toLowerCase();
+    const isOwner = Boolean(account.emailVerified && email === BOOTSTRAPPED_ADMIN_EMAIL);
+    if (isOwner || BOOTSTRAPPED_ADMIN_UIDS.has(uid)) {
+      return {uid, email};
+    }
+
+    // Verify dynamic admin membership using caller's own token against Firestore rules
+    const adminDocRes = await fetch(
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(cfg.firestoreDatabaseId)}/documents/admins/${encodeURIComponent(uid)}`,
+      {
+        headers: {Authorization: `Bearer ${idToken}`},
+      },
+    );
+    if (adminDocRes.ok) {
+      return {uid, email};
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+let cachedEkartToken: {token: string; expiresAt: number} | null = null;
+
+const EKART_DEFAULT_BASE_URL = 'https://app.elite.ekartlogistics.in';
+
+function getEkartBaseUrl(): string {
+  const raw = process.env.EKART_API_BASE_URL?.trim();
+  if (!raw) return EKART_DEFAULT_BASE_URL;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('ekartlogistics.in')) {
+      return `${parsed.protocol}//${parsed.host}`;
+    }
+  } catch {
+    // Fall back to official Ekart Elite base URL
+  }
+  return EKART_DEFAULT_BASE_URL;
+}
+
+function isEkartConfigured(): boolean {
+  return Boolean(
+    process.env.EKART_CLIENT_ID?.trim() &&
+      process.env.EKART_USERNAME?.trim() &&
+      process.env.EKART_PASSWORD,
+  );
+}
+
+async function getEkartToken(): Promise<string> {
+  if (cachedEkartToken && Date.now() < cachedEkartToken.expiresAt) {
+    return cachedEkartToken.token;
+  }
+  const clientId = process.env.EKART_CLIENT_ID?.trim();
+  const username = process.env.EKART_USERNAME?.trim();
+  const password = process.env.EKART_PASSWORD;
+  if (!clientId || !username || !password) {
+    throw new Error('Ekart credentials are not configured.');
+  }
+
+  const baseUrl = getEkartBaseUrl();
+  const loginRes = await fetch(
+    `${baseUrl}/integrations/v2/auth/token/${encodeURIComponent(clientId)}`,
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username, password}),
+    },
+  );
+  const loginData = (await loginRes.json()) as {
+    access_token?: string;
+    token?: string;
+    expires_in?: number;
+    message?: string;
+    error?: string;
+  };
+  const token = loginData.access_token || loginData.token;
+  if (!loginRes.ok || !token) {
+    throw new Error(loginData.message || loginData.error || 'Ekart authentication failed.');
+  }
+
+  // Ekart tokens typically expire after 24 hours; cache safely for 23 hours (or expires_in - 5m).
+  const ttlMs =
+    typeof loginData.expires_in === 'number' && loginData.expires_in > 600
+      ? (loginData.expires_in - 300) * 1000
+      : 23 * 60 * 60 * 1000;
+  cachedEkartToken = {
+    token,
+    expiresAt: Date.now() + ttlMs,
+  };
+  return token;
+}
+
+// Public Ekart configuration (never exposes secrets)
+apiApp.get('/api/shipping/config', (_req: Request, res: Response) => {
+  const configured = isEkartConfigured();
+  res.json({
+    provider: 'ekart',
+    configured,
+    mode: configured ? 'live' : 'sandbox',
+    pickupLocation: process.env.EKART_PICKUP_LOCATION?.trim() || 'Primary',
+  });
+});
+
+// Admin-only: verify Ekart env vars and test a live token handshake (never exposes secret values)
+apiApp.post('/api/shipping/ekart/verify', async (req: Request, res: Response) => {
+  const admin = await verifyFirebaseAdminRequest(req.headers.authorization);
+  if (!admin) {
+    res.status(401).json({ok: false, error: 'Admin sign-in required to test Ekart connection.'});
+    return;
+  }
+
+  const missing: string[] = [];
+  if (!process.env.EKART_CLIENT_ID?.trim()) missing.push('EKART_CLIENT_ID');
+  if (!process.env.EKART_USERNAME?.trim()) missing.push('EKART_USERNAME');
+  if (!process.env.EKART_PASSWORD) missing.push('EKART_PASSWORD');
+
+  if (missing.length > 0) {
+    res.json({
+      ok: false,
+      mode: 'sandbox',
+      missing,
+      message: `Missing required server variable(s): ${missing.join(', ')}.`,
+    });
+    return;
+  }
+
+  try {
+    cachedEkartToken = null;
+    await getEkartToken();
+    res.json({
+      ok: true,
+      mode: 'live',
+      pickupLocation: process.env.EKART_PICKUP_LOCATION?.trim() || 'Primary',
+      message: 'Connected to Ekart Elite API successfully.',
+    });
+  } catch (err) {
+    res.status(502).json({
+      ok: false,
+      mode: 'live',
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Ekart rejected the credentials. Please double-check Client ID, Username, and Password.',
+    });
+  }
+});
+
+// Ekart PIN code serviceability & estimated rate check
+apiApp.get('/api/shipping/rates', async (req: Request, res: Response) => {
+  const deliveryPin = String(req.query.pincode || '').trim();
+  if (!/^[1-9][0-9]{5}$/.test(deliveryPin)) {
+    res.status(400).json({error: 'Enter a valid 6-digit Indian PIN code.'});
+    return;
+  }
+
+  if (!isEkartConfigured()) {
+    res.json({
+      mode: 'sandbox',
+      provider: 'ekart',
+      serviceable: true,
+      couriers: [{name: 'Ekart Standard', rate: 79, etd: '3–5 business days'}],
+      message:
+        'Estimated Ekart rate shown. Add Ekart credentials on the server for live serviceability.',
+    });
+    return;
+  }
+
+  try {
+    const token = await getEkartToken();
+    const baseUrl = getEkartBaseUrl();
+    const ekRes = await fetch(
+      `${baseUrl}/api/v2/serviceability/${encodeURIComponent(deliveryPin)}`,
+      {
+        headers: {Authorization: `Bearer ${token}`},
+      },
+    );
+    const data = (await ekRes.json()) as {
+      serviceable?: boolean;
+      status?: boolean;
+      estimated_delivery_days?: string | number;
+      cod_available?: boolean;
+      prepaid_available?: boolean;
+      message?: string;
+    };
+    const isServiceable = Boolean(data.serviceable ?? data.status ?? ekRes.ok);
+    const etd = data.estimated_delivery_days
+      ? `${data.estimated_delivery_days} business days`
+      : '3–5 business days';
+    res.json({
+      mode: 'live',
+      provider: 'ekart',
+      serviceable: isServiceable,
+      couriers: isServiceable ? [{name: 'Ekart Standard', rate: 79, etd}] : [],
+    });
+  } catch (err) {
+    console.error('Ekart serviceability error:', err);
+    res.status(502).json({error: 'Unable to check Ekart serviceability right now.'});
+  }
+});
+
+// Admin-only: create an Ekart Logistics shipment from a Clockit order
+apiApp.post('/api/shipping/ekart/create-order', async (req: Request, res: Response) => {
+  const admin = await verifyFirebaseAdminRequest(req.headers.authorization);
+  if (!admin) {
+    res.status(401).json({error: 'Admin sign-in required to create Ekart shipments.'});
+    return;
+  }
+
+  const body = req.body ?? {};
+  const orderNumber = typeof body.orderNumber === 'string' ? body.orderNumber.trim().slice(0, 32) : '';
+  const customerName = typeof body.customerName === 'string' ? body.customerName.trim().slice(0, 120) : '';
+  const customerEmail = typeof body.customerEmail === 'string' ? body.customerEmail.trim().slice(0, 200) : '';
+  const phoneDigits = String(body.phone || '').replace(/\D/g, '').slice(-10);
+  const address = typeof body.address === 'string' ? body.address.trim().slice(0, 250) : '';
+  const cityRaw = typeof body.city === 'string' ? body.city.trim().slice(0, 100) : '';
+  const postalCode = String(body.postalCode || '').trim();
+  const paymentMode = body.paymentMethod === 'cod' ? 'COD' : 'Prepaid';
+  const subtotal = Number(body.subtotal ?? body.total);
+  const totalAmount = Number(body.total ?? body.subtotal);
+  const rawItems = Array.isArray(body.items) ? body.items.slice(0, 20) : [];
+
+  if (
+    !orderNumber ||
+    !customerName ||
+    !address ||
+    !/^[1-9][0-9]{5}$/.test(postalCode) ||
+    phoneDigits.length !== 10
+  ) {
+    res.status(400).json({
+      error: 'Order is missing a valid customer name, 10-digit phone, address, or 6-digit PIN.',
+    });
+    return;
+  }
+  if (!Number.isFinite(subtotal) || subtotal <= 0 || !Number.isFinite(totalAmount) || rawItems.length === 0) {
+    res.status(400).json({
+      error: 'Order must contain at least one valid item and positive total.',
+    });
+    return;
+  }
+
+  if (!isEkartConfigured()) {
+    const testAwb = `EKT-TEST-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    res.json({
+      mode: 'sandbox',
+      courier: 'Ekart',
+      awb: testAwb,
+      trackingValue: `Ekart · ${testAwb}`,
+      message:
+        'Test Ekart shipment created (Sandbox Mode). Add EKART_CLIENT_ID, EKART_USERNAME, and EKART_PASSWORD on the server for real pickups.',
+    });
+    return;
+  }
+
+  const cityParts = String(cityRaw)
+    .split(',')
+    .map((s: string) => s.trim())
+    .filter(Boolean);
+  const dropCity = cityParts[0] || cityRaw || 'India';
+  const dropState = cityParts.length > 1 ? cityParts[cityParts.length - 1] : dropCity;
+  const totalUnits = rawItems.reduce(
+    (sum: number, item: Record<string, unknown>) =>
+      sum + Math.max(1, Math.min(50, Math.round(Number(item.quantity) || 1))),
+    0,
+  );
+  const productDesc = rawItems
+    .map((item: Record<string, unknown>) => String(item.name || 'Handmade Bouquet').trim())
+    .filter(Boolean)
+    .join(', ')
+    .slice(0, 180);
+  const pickupAlias = process.env.EKART_PICKUP_LOCATION?.trim() || 'Primary';
+  const sellerName = process.env.EKART_SELLER_NAME?.trim() || 'Clockit';
+
+  const payload = {
+    seller_name: sellerName,
+    seller_address: pickupAlias,
+    order_number: orderNumber,
+    invoice_number: orderNumber,
+    invoice_date: new Date().toISOString().slice(0, 10),
+    consignee_name: customerName,
+    consignee_alternate_phone: phoneDigits,
+    products_desc: productDesc || 'Handmade Bouquet',
+    payment_mode: paymentMode,
+    category_of_goods: 'Gifts & Florals',
+    total_amount: totalAmount,
+    taxable_amount: subtotal,
+    cod_amount: paymentMode === 'COD' ? totalAmount : 0,
+    quantity: Math.max(1, totalUnits),
+    weight: Math.round(Math.max(400, Math.min(10000, totalUnits * 450))),
+    length: 35,
+    height: 18,
+    width: 20,
+    drop_location: {
+      name: customerName,
+      address,
+      city: dropCity,
+      state: dropState,
+      country: 'India',
+      pin: Number(postalCode),
+      phone: phoneDigits,
+      email: customerEmail || 'orders@clockit.store',
+    },
+    pickup_location: {
+      name: pickupAlias,
+    },
+    return_location: {
+      name: pickupAlias,
+    },
+  };
+
+  try {
+    const token = await getEkartToken();
+    const baseUrl = getEkartBaseUrl();
+    const ekRes = await fetch(`${baseUrl}/api/v1/package/create`, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    const ekData = (await ekRes.json()) as {
+      status?: boolean;
+      tracking_id?: string;
+      vendor?: string;
+      remark?: string;
+      message?: string;
+      error?: string;
+      barcodes?: {wbn?: string};
+    };
+
+    const trackingId = ekData.tracking_id?.trim() || ekData.barcodes?.wbn?.trim();
+    if (!ekRes.ok || ekData.status === false || !trackingId) {
+      res.status(502).json({
+        error:
+          ekData.remark ||
+          ekData.message ||
+          ekData.error ||
+          'Ekart could not create this shipment. Verify your pickup location alias and order details.',
+      });
+      return;
+    }
+
+    res.json({
+      mode: 'live',
+      courier: 'Ekart',
+      awb: trackingId,
+      trackingValue: `Ekart · ${trackingId}`.slice(0, 80),
+      message: `Booked with Ekart (${trackingId}).`,
+    });
+  } catch (err) {
+    console.error('Ekart create-order error:', err);
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Unable to reach Ekart Logistics right now.',
+    });
+  }
+});
+
+// Live Ekart tracking status proxy (validates AWB strictly)
+apiApp.get('/api/shipping/track/:awb', async (req: Request, res: Response) => {
+  const awb = String(req.params.awb || '').trim();
+  if (!/^[a-zA-Z0-9_-]{4,40}$/.test(awb)) {
+    res.status(400).json({error: 'Invalid Ekart tracking ID.'});
+    return;
+  }
+
+  if (!isEkartConfigured() || awb.startsWith('EKT-TEST-')) {
+    res.json({
+      mode: 'sandbox',
+      provider: 'ekart',
+      awb,
+      currentStatus: null,
+      scans: [],
+      message: 'Live Ekart scan updates require Ekart credentials on the server.',
+    });
+    return;
+  }
+
+  try {
+    const token = await getEkartToken();
+    const baseUrl = getEkartBaseUrl();
+    const trackRes = await fetch(`${baseUrl}/api/v1/track/${encodeURIComponent(awb)}`, {
+      headers: {Authorization: `Bearer ${token}`},
+    });
+    if (!trackRes.ok) {
+      res.status(200).json({
+        mode: 'live',
+        provider: 'ekart',
+        awb,
+        currentStatus: 'Awaiting Ekart scan',
+        scans: [],
+      });
+      return;
+    }
+
+    const data = (await trackRes.json()) as {
+      track?: {
+        status?: string;
+        desc?: string;
+        edd?: string;
+        details?: Array<{
+          status?: string;
+          desc?: string;
+          remark?: string;
+          location?: string;
+          hub_name?: string;
+          ctime?: number | string;
+          date?: string;
+        }>;
+      };
+      status?: string;
+      current_status?: string;
+      edd?: string;
+      scans?: Array<{
+        date?: string;
+        activity?: string;
+        location?: string;
+        status?: string;
+        remark?: string;
+      }>;
+    };
+
+    const rawDetails = data.track?.details ?? data.scans ?? [];
+    const scans = rawDetails.slice(0, 6).map((s) => {
+      const rawDate =
+        'date' in s && s.date
+          ? String(s.date)
+          : 'ctime' in s && s.ctime
+            ? new Date(Number(s.ctime)).toLocaleString('en-IN')
+            : '';
+      const rawActivity =
+        ('desc' in s && s.desc) ||
+        ('activity' in s && s.activity) ||
+        ('remark' in s && s.remark) ||
+        ('status' in s && s.status) ||
+        'Shipment updated';
+      const rawLocation =
+        ('location' in s && s.location) || ('hub_name' in s && s.hub_name) || '';
+      return {
+        date: rawDate,
+        activity: String(rawActivity),
+        location: String(rawLocation),
+      };
+    });
+
+    res.json({
+      mode: 'live',
+      provider: 'ekart',
+      awb,
+      currentStatus:
+        data.track?.status || data.current_status || data.status || 'In Transit',
+      edd: data.track?.edd || data.edd || null,
+      scans,
+    });
+  } catch (err) {
+    console.error('Ekart track error:', err);
+    res.status(502).json({error: 'Unable to fetch live Ekart tracking scans right now.'});
   }
 });
 

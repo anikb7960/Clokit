@@ -1,8 +1,9 @@
-import {Check, Copy, Package, Search, Truck, X} from 'lucide-react';
+import {Check, Copy, ExternalLink, Loader2, Package, Search, Truck, X} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 import {useStore} from '../context/StoreContext';
 import {BRAND_LOGO, BRAND_NAME} from '../data/catalog';
 import {formatMoney, formatTimestamp, type OrderStatus} from '../types';
+import {getEkartTrackUrl, parseEkartTracking} from '../utils/shipping';
 import {GoogleSignInButton} from './GoogleSignInButton';
 
 const STATUS_STEPS: {id: Exclude<OrderStatus, 'cancelled'>; label: string}[] = [
@@ -36,10 +37,67 @@ interface OrdersViewProps {
 export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
   const {user, authReady, signIn, signOut, customerOrders, cancelOrder, pushToast} = useStore();
   const [trackingQuery, setTrackingQuery] = useState(initialQuery);
+  const [liveTrackLoading, setLiveTrackLoading] = useState<string | null>(null);
+  const [liveTracks, setLiveTracks] = useState<
+    Record<
+      string,
+      {
+        mode: 'live' | 'sandbox';
+        currentStatus: string | null;
+        edd?: string | null;
+        message?: string;
+        scans: {date: string; activity: string; location: string}[];
+      }
+    >
+  >({});
 
   useEffect(() => {
     setTrackingQuery(initialQuery);
   }, [initialQuery]);
+
+  const handleToggleLiveTrack = async (orderId: string, awb: string) => {
+    if (liveTracks[orderId]) {
+      setLiveTracks((prev) => {
+        const next = {...prev};
+        delete next[orderId];
+        return next;
+      });
+      return;
+    }
+    setLiveTrackLoading(orderId);
+    try {
+      const res = await fetch(`/api/shipping/track/${encodeURIComponent(awb)}`);
+      const data = (await res.json()) as {
+        mode?: 'live' | 'sandbox';
+        currentStatus?: string | null;
+        edd?: string | null;
+        message?: string;
+        error?: string;
+        scans?: {date: string; activity: string; location: string}[];
+      };
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to load live tracking updates.');
+      }
+      setLiveTracks((prev) => ({
+        ...prev,
+        [orderId]: {
+          mode: data.mode === 'live' ? 'live' : 'sandbox',
+          currentStatus: data.currentStatus ?? null,
+          edd: data.edd ?? null,
+          message: data.message,
+          scans: Array.isArray(data.scans) ? data.scans : [],
+        },
+      }));
+    } catch (err) {
+      pushToast(
+        'Tracking unavailable',
+        err instanceof Error ? err.message : 'Please try the courier link.',
+        'error',
+      );
+    } finally {
+      setLiveTrackLoading(null);
+    }
+  };
 
   const filteredOrders = useMemo(() => {
     const q = trackingQuery.trim().toLowerCase();
@@ -286,28 +344,115 @@ export function OrdersView({onShopClick, initialQuery = ''}: OrdersViewProps) {
                   </ol>
                 ) : null}
 
-                {order.trackingNumber ? (
-                  <div className="flex items-center justify-between gap-2 text-xs text-[#1F1D1B] pt-3 border-t border-[#1F1D1B]/10">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Truck className="w-4 h-4 text-[#7A232E] shrink-0" strokeWidth={1.6} />
-                      <span className="uppercase tracking-[0.08em] text-[10px] text-[#6B655E] shrink-0">
-                        Tracking:
-                      </span>
-                      <span className="font-mono font-medium truncate">{order.trackingNumber}</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(order.trackingNumber);
-                        pushToast('Tracking copied', order.trackingNumber, 'success');
-                      }}
-                      className="min-h-[34px] px-2.5 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[#7A232E] border border-[#7A232E]/25 hover:bg-[#7A232E]/[0.05] cursor-pointer shrink-0"
-                    >
-                      <Copy className="w-3 h-3" strokeWidth={1.7} />
-                      <span>Copy</span>
-                    </button>
-                  </div>
-                ) : null}
+                {order.trackingNumber
+                  ? (() => {
+                      const parsed = parseEkartTracking(order.trackingNumber);
+                      const trackUrl = getEkartTrackUrl(parsed.awb);
+                      const liveData = liveTracks[order.id];
+                      const isLoadingLive = liveTrackLoading === order.id;
+                      return (
+                        <div className="pt-3 border-t border-[#1F1D1B]/10 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#1F1D1B]">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Truck className="w-4 h-4 text-[#7A232E] shrink-0" strokeWidth={1.6} />
+                              {parsed.courier ? (
+                                <span className="px-1.5 py-0.5 text-[9.5px] font-medium uppercase tracking-[0.08em] bg-[#FAF9F7] border border-[#1F1D1B]/15 text-[#1F1D1B] shrink-0">
+                                  {parsed.courier}
+                                </span>
+                              ) : (
+                                <span className="uppercase tracking-[0.08em] text-[10px] text-[#6B655E] shrink-0">
+                                  Tracking:
+                                </span>
+                              )}
+                              <span className="font-mono font-medium truncate">
+                                {parsed.awb || order.trackingNumber}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const copyVal = parsed.awb || order.trackingNumber;
+                                  void navigator.clipboard?.writeText(copyVal);
+                                  pushToast('Tracking copied', copyVal, 'success');
+                                }}
+                                className="min-h-[32px] px-2 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.1em] text-[#1F1D1B] border border-[#E6E1D9] hover:border-[#7A232E] cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3" strokeWidth={1.7} />
+                                <span>Copy</span>
+                              </button>
+                              {parsed.awb ? (
+                                <button
+                                  type="button"
+                                  disabled={isLoadingLive}
+                                  onClick={() => void handleToggleLiveTrack(order.id, parsed.awb)}
+                                  className="min-h-[32px] px-2 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.1em] text-[#7A232E] border border-[#7A232E]/25 hover:bg-[#7A232E]/[0.05] disabled:opacity-60 cursor-pointer"
+                                >
+                                  {isLoadingLive ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.7} />
+                                  ) : null}
+                                  <span>{liveData ? 'Hide' : 'Live Status'}</span>
+                                </button>
+                              ) : null}
+                              {trackUrl ? (
+                                <a
+                                  href={trackUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="min-h-[32px] px-2 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.1em] bg-[#7A232E] text-[#FAF9F7] hover:bg-[#5E1A23]"
+                                >
+                                  <span>Track</span>
+                                  <ExternalLink className="w-3 h-3" strokeWidth={1.7} />
+                                </a>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          {liveData ? (
+                            <div className="bg-[#FAF9F7] border border-[#1F1D1B]/10 p-3 space-y-2 text-xs">
+                              {liveData.mode === 'sandbox' ? (
+                                <p className="text-[#6B655E]">
+                                  {liveData.message ||
+                                    'Live Ekart scan updates will appear here once Ekart is connected.'}
+                                </p>
+                              ) : (
+                                <>
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-medium text-[#1F1D1B]">
+                                      {liveData.currentStatus || 'In Transit'}
+                                    </span>
+                                    {liveData.edd ? (
+                                      <span className="font-mono text-[10.5px] text-[#6B655E]">
+                                        Est. {liveData.edd}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  {liveData.scans.length > 0 ? (
+                                    <ul className="divide-y divide-[#1F1D1B]/10 pt-1">
+                                      {liveData.scans.map((scan, scanIdx) => (
+                                        <li key={scanIdx} className="py-1.5 space-y-0.5">
+                                          <p className="text-[11.5px] text-[#1F1D1B]">
+                                            {scan.activity}
+                                          </p>
+                                          <p className="text-[10.5px] text-[#6B655E]">
+                                            {[scan.location, scan.date].filter(Boolean).join(' · ')}
+                                          </p>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  ) : (
+                                    <p className="text-[11px] text-[#6B655E]">
+                                      No courier scans recorded yet.
+                                    </p>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })()
+                  : null}
 
                 <ul className="divide-y divide-[#1F1D1B]/10 border-t border-[#1F1D1B]/10">
                   {order.items.map((item, idx) => (

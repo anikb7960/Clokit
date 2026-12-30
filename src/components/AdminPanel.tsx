@@ -1,6 +1,8 @@
 import {
   Bell,
+  ExternalLink,
   LayoutDashboard,
+  Loader2,
   Lock,
   Package,
   Pencil,
@@ -10,14 +12,20 @@ import {
   ShoppingBag,
   Star,
   Trash2,
+  Truck,
   Upload,
   X,
 } from 'lucide-react';
-import {useMemo, useRef, useState, type ChangeEvent, type FormEvent} from 'react';
+import {useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent} from 'react';
 import {useStore} from '../context/StoreContext';
 import {STUDIO_IMAGE_OPTIONS, STUDIO_IMAGES} from '../data/catalog';
-import {BOOTSTRAPPED_ADMIN_EMAIL, BOOTSTRAPPED_ADMIN_UIDS} from '../firebase';
+import {auth, BOOTSTRAPPED_ADMIN_EMAIL, BOOTSTRAPPED_ADMIN_UIDS} from '../firebase';
 import {compressImageFile, isValidImageSrc} from '../utils/imageCompress';
+import {
+  formatEkartTracking,
+  getEkartTrackUrl,
+  parseEkartTracking,
+} from '../utils/shipping';
 import {
   formatMoney,
   formatTimestamp,
@@ -111,8 +119,93 @@ export function AdminPanel({
   const [productSaving, setProductSaving] = useState(false);
   const [productError, setProductError] = useState('');
 
-  // Order tracking draft inputs
+  // Order tracking & Ekart delivery state
   const [trackingDrafts, setTrackingDrafts] = useState<Record<string, string>>({});
+  const [shippingConfig, setShippingConfig] = useState<{
+    mode: 'live' | 'sandbox';
+    configured: boolean;
+    pickupLocation?: string;
+  } | null>(null);
+  const [showShippingSetup, setShowShippingSetup] = useState(false);
+  const [shippingVerifyBusy, setShippingVerifyBusy] = useState(false);
+  const [shippingVerifyResult, setShippingVerifyResult] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const [shippingBusyId, setShippingBusyId] = useState<string | null>(null);
+  const [shippingFeedback, setShippingFeedback] = useState<
+    Record<string, {text: string; kind: 'ok' | 'err'}>
+  >({});
+
+  const handleVerifyEkart = async () => {
+    setShippingVerifyResult(null);
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      setShippingVerifyResult({ok: false, text: 'Sign in again to test Ekart.'});
+      return;
+    }
+    setShippingVerifyBusy(true);
+    try {
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch('/api/shipping/ekart/verify', {
+        method: 'POST',
+        headers: {Authorization: `Bearer ${idToken}`},
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        mode?: 'live' | 'sandbox';
+        pickupLocation?: string;
+        message?: string;
+        error?: string;
+      };
+      if (data.ok && data.mode === 'live') {
+        setShippingConfig({
+          mode: 'live',
+          configured: true,
+          pickupLocation: data.pickupLocation,
+        });
+        setShippingVerifyResult({
+          ok: true,
+          text: data.message || 'Connected to Ekart Elite API successfully.',
+        });
+      } else {
+        setShippingVerifyResult({
+          ok: false,
+          text: data.error || data.message || 'Ekart credentials could not be verified.',
+        });
+      }
+    } catch {
+      setShippingVerifyResult({
+        ok: false,
+        text: 'Unable to reach the server verification endpoint.',
+      });
+    } finally {
+      setShippingVerifyBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    let active = true;
+    fetch('/api/shipping/config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && (data.mode === 'live' || data.mode === 'sandbox')) {
+          setShippingConfig({
+            mode: data.mode,
+            configured: Boolean(data.configured),
+            pickupLocation:
+              typeof data.pickupLocation === 'string' ? data.pickupLocation : undefined,
+          });
+        }
+      })
+      .catch(() => {
+        // Leave shipping status hidden if API is unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
 
   // Broadcast form state
   const [bTitle, setBTitle] = useState('');
@@ -431,8 +524,98 @@ export function AdminPanel({
   };
 
   const handleStatusChange = (order: Order, nextStatus: OrderStatus) => {
-    const tracking = trackingDrafts[order.id] ?? order.trackingNumber ?? '';
-    void updateOrderStatus(order, nextStatus, tracking);
+    const parsed = parseEkartTracking(order.trackingNumber);
+    const awb = trackingDrafts[order.id] !== undefined ? trackingDrafts[order.id] : parsed.awb;
+    const formatted = formatEkartTracking(awb, LIMITS.TRACKING_MAX);
+    void updateOrderStatus(order, nextStatus, formatted);
+  };
+
+  const handleCreateShipment = async (order: Order) => {
+    setShippingFeedback((prev) => {
+      const next = {...prev};
+      delete next[order.id];
+      return next;
+    });
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      setShippingFeedback((prev) => ({
+        ...prev,
+        [order.id]: {text: 'Sign in again to book an Ekart shipment.', kind: 'err'},
+      }));
+      return;
+    }
+
+    setShippingBusyId(order.id);
+    try {
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch('/api/shipping/ekart/create-order', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          orderNumber: order.orderNumber,
+          customerName: order.customerName,
+          customerEmail: order.customerEmail,
+          phone: order.phone,
+          address: order.address,
+          city: order.city,
+          postalCode: order.postalCode,
+          paymentMethod: order.paymentMethod,
+          subtotal: order.subtotal,
+          total: order.total,
+          items: order.items.map((item) => ({
+            productId: item.productId,
+            name: item.name,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+          })),
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        awb?: string;
+        trackingValue?: string;
+        mode?: 'live' | 'sandbox';
+        message?: string;
+      };
+      if (!res.ok || !data.awb) {
+        throw new Error(data.error || 'Could not book shipment via Ekart.');
+      }
+
+      const trackingValue = (
+        data.trackingValue || formatEkartTracking(data.awb, LIMITS.TRACKING_MAX)
+      ).slice(0, LIMITS.TRACKING_MAX);
+
+      setTrackingDrafts((prev) => ({...prev, [order.id]: data.awb || ''}));
+
+      const nextStatus: OrderStatus =
+        order.status === 'confirmed' || order.status === 'crafting' ? 'shipped' : order.status;
+      await updateOrderStatus(order, nextStatus, trackingValue);
+
+      setShippingFeedback((prev) => ({
+        ...prev,
+        [order.id]: {
+          text:
+            data.message ||
+            (data.mode === 'sandbox'
+              ? `Sandbox Ekart booking saved (${data.awb}).`
+              : `Booked with Ekart (${data.awb}).`),
+          kind: 'ok',
+        },
+      }));
+    } catch (err) {
+      setShippingFeedback((prev) => ({
+        ...prev,
+        [order.id]: {
+          text: err instanceof Error ? err.message : 'Unable to book Ekart shipment right now.',
+          kind: 'err',
+        },
+      }));
+    } finally {
+      setShippingBusyId(null);
+    }
   };
 
   const handleSendBroadcast = async (e: FormEvent) => {
@@ -1433,6 +1616,73 @@ export function AdminPanel({
             ) : null}
           </div>
 
+          {/* Ekart Delivery Partner status bar */}
+          {shippingConfig ? (
+            <div className="bg-white border border-[#1F1D1B]/10 px-3 py-2 sm:px-4 sm:py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Truck className="w-3.5 h-3.5 text-[#7A232E] shrink-0" strokeWidth={1.7} />
+                  <span className="text-[10.5px] sm:text-xs font-medium text-[#1F1D1B] truncate">
+                    Ekart Logistics
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 text-[9px] uppercase tracking-[0.08em] font-medium border shrink-0 ${
+                      shippingConfig.mode === 'live'
+                        ? 'text-[#105B3D] border-[#105B3D]/25 bg-[#105B3D]/[0.06]'
+                        : 'text-[#8F6E30] border-[#C79F56]/40 bg-[#C79F56]/[0.09]'
+                    }`}
+                  >
+                    {shippingConfig.mode === 'live' ? 'Live' : 'Sandbox'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowShippingSetup((prev) => !prev)}
+                  className="text-[10px] font-medium uppercase tracking-[0.1em] text-[#7A232E] underline underline-offset-4 cursor-pointer shrink-0"
+                >
+                  {showShippingSetup ? 'Hide' : 'Setup'}
+                </button>
+              </div>
+              {showShippingSetup ? (
+                <div className="mt-2 pt-2 border-t border-[#1F1D1B]/10 text-[11px] sm:text-xs text-[#6B655E] space-y-2">
+                  <p>
+                    Add these Ekart Elite API server environment variables in Vercel or AI Studio
+                    Secrets to switch from Sandbox to live Ekart pickups and tracking:
+                  </p>
+                  <p className="font-mono text-[10.5px] text-[#1F1D1B] break-words">
+                    EKART_CLIENT_ID, EKART_USERNAME, EKART_PASSWORD
+                    <span className="text-[#6B655E]">
+                      {' '}
+                      (optional: EKART_PICKUP_LOCATION, EKART_SELLER_NAME)
+                    </span>
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={shippingVerifyBusy}
+                      onClick={() => void handleVerifyEkart()}
+                      className="min-h-[32px] px-2.5 rounded-none border border-[#1F1D1B]/25 bg-[#FAF9F7] text-[#1F1D1B] text-[10px] font-medium uppercase tracking-[0.09em] hover:border-[#7A232E] hover:text-[#7A232E] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {shippingVerifyBusy ? (
+                        <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.8} />
+                      ) : null}
+                      <span>{shippingVerifyBusy ? 'Checking...' : 'Test Ekart Connection'}</span>
+                    </button>
+                    {shippingVerifyResult ? (
+                      <span
+                        className={`text-[11px] ${
+                          shippingVerifyResult.ok ? 'text-[#105B3D]' : 'text-[#7A232E]'
+                        }`}
+                      >
+                        {shippingVerifyResult.text}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {adminOrders.length > 0 ? (
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
               {(
@@ -1606,49 +1856,119 @@ export function AdminPanel({
                     </ul>
                   ) : null}
 
-                  {/* Compact Action Controls: tracking full width on mobile, status + Save side-by-side */}
-                  <div className="grid grid-cols-12 sm:grid-cols-3 gap-2 sm:gap-3 pt-2.5 border-t border-[#1F1D1B]/10">
-                    <div className="col-span-12 sm:col-span-1">
-                      <label className="block text-[9.5px] sm:text-[10px] font-medium uppercase tracking-[0.11em] text-[#6B655E] mb-1">
-                        Tracking number
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={LIMITS.TRACKING_MAX}
-                        value={trackingDrafts[order.id] ?? order.trackingNumber ?? ''}
-                        onChange={(e) =>
-                          setTrackingDrafts((prev) => ({...prev, [order.id]: e.target.value}))
-                        }
-                        placeholder="e.g. DLH-48291034"
-                        className="w-full min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-3 rounded-none border border-[#E6E1D9] bg-white text-sm sm:text-xs font-mono focus:outline-none focus:border-[#7A232E]"
-                      />
-                    </div>
-                    <div className="col-span-7 sm:col-span-1">
-                      <label className="block text-[9.5px] sm:text-[10px] font-medium uppercase tracking-[0.11em] text-[#6B655E] mb-1">
-                        Status
-                      </label>
-                      <select
-                        value={order.status}
-                        onChange={(e) => handleStatusChange(order, e.target.value as OrderStatus)}
-                        className="w-full min-h-[38px] sm:min-h-[42px] px-2 sm:px-2.5 rounded-none border border-[#E6E1D9] bg-white text-xs focus:outline-none focus:border-[#7A232E]"
-                      >
-                        <option value="confirmed">Confirmed</option>
-                        <option value="crafting">Handcrafting</option>
-                        <option value="shipped">Shipped</option>
-                        <option value="delivered">Delivered</option>
-                        <option value="cancelled">Cancelled</option>
-                      </select>
-                    </div>
-                    <div className="col-span-5 sm:col-span-1 flex items-end">
-                      <button
-                        type="button"
-                        onClick={() => handleStatusChange(order, order.status)}
-                        className="w-full min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-4 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.1em] sm:tracking-[0.12em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
-                      >
-                        Save &amp; Notify
-                      </button>
-                    </div>
-                  </div>
+                  {/* Compact Action Controls: Ekart AWB, status + Save, 1-click Ekart booking */}
+                  {(() => {
+                    const parsed = parseEkartTracking(order.trackingNumber);
+                    const draftAwb =
+                      trackingDrafts[order.id] !== undefined ? trackingDrafts[order.id] : parsed.awb;
+                    const trackUrl = getEkartTrackUrl(draftAwb);
+                    const isBooking = shippingBusyId === order.id;
+                    const feedback = shippingFeedback[order.id];
+                    const canBookShipment = order.status !== 'cancelled' && order.status !== 'delivered';
+
+                    return (
+                      <div className="space-y-2 pt-2.5 border-t border-[#1F1D1B]/10">
+                        <div>
+                          <label className="flex items-center justify-between text-[9.5px] sm:text-[10px] font-medium uppercase tracking-[0.11em] text-[#6B655E] mb-1">
+                            <span>Ekart Tracking ID / AWB</span>
+                            <span className="text-[#7A232E]">Ekart</span>
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={64}
+                            value={draftAwb}
+                            onChange={(e) =>
+                              setTrackingDrafts((prev) => ({...prev, [order.id]: e.target.value}))
+                            }
+                            placeholder="e.g. FMPC4829103421"
+                            className="w-full min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-3 rounded-none border border-[#E6E1D9] bg-white text-sm sm:text-xs font-mono focus:outline-none focus:border-[#7A232E]"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-12 gap-2">
+                          <div className="col-span-7 sm:col-span-6">
+                            <label className="block text-[9.5px] sm:text-[10px] font-medium uppercase tracking-[0.11em] text-[#6B655E] mb-1">
+                              Status
+                            </label>
+                            <select
+                              value={order.status}
+                              onChange={(e) =>
+                                handleStatusChange(order, e.target.value as OrderStatus)
+                              }
+                              className="w-full min-h-[38px] sm:min-h-[42px] px-2 sm:px-2.5 rounded-none border border-[#E6E1D9] bg-white text-xs focus:outline-none focus:border-[#7A232E]"
+                            >
+                              <option value="confirmed">Confirmed</option>
+                              <option value="crafting">Handcrafting</option>
+                              <option value="shipped">Shipped</option>
+                              <option value="delivered">Delivered</option>
+                              <option value="cancelled">Cancelled</option>
+                            </select>
+                          </div>
+                          <div className="col-span-5 sm:col-span-6 flex items-end">
+                            <button
+                              type="button"
+                              onClick={() => handleStatusChange(order, order.status)}
+                              className="w-full min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-4 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.1em] sm:tracking-[0.12em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
+                            >
+                              Save &amp; Notify
+                            </button>
+                          </div>
+                        </div>
+
+                        {canBookShipment || trackUrl ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            {canBookShipment ? (
+                              <button
+                                type="button"
+                                disabled={isBooking}
+                                onClick={() => void handleCreateShipment(order)}
+                                className="min-h-[34px] px-2.5 rounded-none border border-[#1F1D1B]/25 bg-[#FAF9F7] text-[#1F1D1B] text-[10px] font-medium uppercase tracking-[0.09em] hover:border-[#7A232E] hover:text-[#7A232E] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                {isBooking ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.8} />
+                                ) : (
+                                  <Truck className="w-3 h-3" strokeWidth={1.7} />
+                                )}
+                                <span>
+                                  {isBooking
+                                    ? 'Booking...'
+                                    : parsed.awb
+                                      ? 'Re-book Ekart'
+                                      : 'Ship via Ekart'}
+                                </span>
+                              </button>
+                            ) : (
+                              <span />
+                            )}
+
+                            {trackUrl ? (
+                              <a
+                                href={trackUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[34px] px-2 inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.1em] text-[#7A232E] hover:underline underline-offset-4"
+                              >
+                                <span>Track on Ekart</span>
+                                <ExternalLink className="w-3 h-3" strokeWidth={1.7} />
+                              </a>
+                            ) : null}
+                          </div>
+                        ) : null}
+
+                        {feedback ? (
+                          <p
+                            className={`text-[11px] leading-snug px-2.5 py-1.5 border ${
+                              feedback.kind === 'ok'
+                                ? 'text-[#105B3D] border-[#105B3D]/25 bg-[#105B3D]/[0.05]'
+                                : 'text-[#7A232E] border-[#7A232E]/25 bg-[#7A232E]/[0.05]'
+                            }`}
+                          >
+                            {feedback.text}
+                          </p>
+                        ) : null}
+                      </div>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
