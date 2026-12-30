@@ -18,7 +18,6 @@ import {
 } from 'lucide-react';
 import {useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent} from 'react';
 import {useStore} from '../context/StoreContext';
-import {STUDIO_IMAGE_OPTIONS, STUDIO_IMAGES} from '../data/catalog';
 import {auth, BOOTSTRAPPED_ADMIN_EMAIL, BOOTSTRAPPED_ADMIN_UIDS} from '../firebase';
 import {compressImageFile, isValidImageSrc} from '../utils/imageCompress';
 import {
@@ -58,11 +57,13 @@ const ORDER_STATUS_BADGE: Record<OrderStatus, string> = {
 interface AdminPanelProps {
   activeSection?: AdminSection;
   onSectionChange?: (section: AdminSection) => void;
+  addProductTrigger?: number;
 }
 
 export function AdminPanel({
   activeSection,
   onSectionChange,
+  addProductTrigger = 0,
 }: AdminPanelProps = {}) {
   const {
     user,
@@ -108,7 +109,7 @@ export function AdminPanel({
   const [pFlashPrice, setPFlashPrice] = useState('749');
   const [pIsFlashSale, setPIsFlashSale] = useState(false);
   const [pStock, setPStock] = useState('10');
-  const [pImages, setPImages] = useState<string[]>([STUDIO_IMAGES.sunflower]);
+  const [pImages, setPImages] = useState<string[]>([]);
   const [pImageUrlDraft, setPImageUrlDraft] = useState('');
   const [pImagesLoading, setPImagesLoading] = useState(false);
   const [pImagesCompressing, setPImagesCompressing] = useState(false);
@@ -329,7 +330,7 @@ export function AdminPanel({
     setPFlashPrice('749');
     setPIsFlashSale(false);
     setPStock('10');
-    setPImages([STUDIO_IMAGES.sunflower]);
+    setPImages([]);
     setPImageUrlDraft('');
     setPImagesLoading(false);
     setPImagesCompressing(false);
@@ -343,8 +344,17 @@ export function AdminPanel({
   const openNewProductForm = () => {
     resetProductForm();
     setShowMobileProductForm(true);
-    setSection('products');
+    setSection('add_product');
   };
+
+  const lastAddTriggerRef = useRef(addProductTrigger);
+  useEffect(() => {
+    if (addProductTrigger > 0 && addProductTrigger !== lastAddTriggerRef.current) {
+      lastAddTriggerRef.current = addProductTrigger;
+      openNewProductForm();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addProductTrigger]);
 
   const loadProductForEdit = (product: Product) => {
     const reqId = ++galleryReqRef.current;
@@ -366,7 +376,7 @@ export function AdminPanel({
     setPActive(product.active);
     setProductError('');
     setShowMobileProductForm(true);
-    setSection('products');
+    setSection('add_product');
     window.scrollTo({top: 0, behavior: 'smooth'});
 
     void getProductGallery(product.id)
@@ -447,21 +457,6 @@ export function AdminPanel({
     setPImageUrlDraft('');
   };
 
-  const handleTogglePresetImage = (url: string) => {
-    setProductError('');
-    setPImages((prev) => {
-      if (prev.includes(url)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((item) => item !== url);
-      }
-      if (prev.length >= LIMITS.GALLERY_MAX_IMAGES) {
-        setProductError(`Remove a photo first to add more (max ${LIMITS.GALLERY_MAX_IMAGES}).`);
-        return prev;
-      }
-      return [...prev, url];
-    });
-  };
-
   const handleRemoveImage = (index: number) => {
     setProductError('');
     setPImages((prev) => prev.filter((_, i) => i !== index));
@@ -516,6 +511,7 @@ export function AdminPanel({
         active: pActive,
       });
       resetProductForm();
+      setSection('products');
     } catch (err) {
       setProductError(err instanceof Error ? err.message : 'Unable to save product.');
     } finally {
@@ -648,9 +644,15 @@ export function AdminPanel({
     {
       id: 'products',
       mobileLabel: 'Items',
-      desktopLabel: `Products (${products.length})`,
+      desktopLabel: `Items (${products.length})`,
       count: products.length,
       icon: Package,
+    },
+    {
+      id: 'add_product',
+      mobileLabel: 'Add',
+      desktopLabel: 'Add Item',
+      icon: Plus,
     },
     {
       id: 'orders',
@@ -1060,102 +1062,27 @@ export function AdminPanel({
         </div>
       ) : null}
 
-      {/* PRODUCTS */}
-      {section === 'products' ? (
-        <div className="space-y-3 lg:space-y-0 lg:grid lg:grid-cols-12 lg:gap-8">
-          {/* Compact Mobile Header + Add Action */}
-          {!showMobileProductForm ? (
-            <div className="lg:hidden space-y-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <h2 className="font-serif text-[21px] font-medium text-[#1F1D1B] leading-tight">
-                    Bouquets{' '}
-                    <span className="font-mono text-sm font-normal text-[#6B655E] tabular-nums">
-                      ({products.length})
-                    </span>
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={openNewProductForm}
-                  className="min-h-[38px] px-3.5 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[10.5px] font-medium uppercase tracking-[0.12em] inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-                  <span>Add Item</span>
-                </button>
-              </div>
-
-              {products.length > 0 ? (
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  {(
-                    [
-                      {id: 'all', label: `All (${productFilterCounts.all})`, show: true},
-                      {
-                        id: 'flash',
-                        label: `Flash Sale (${productFilterCounts.flash})`,
-                        show: productFilterCounts.flash > 0,
-                      },
-                      {
-                        id: 'low',
-                        label: `Low Stock (${productFilterCounts.low})`,
-                        show: productFilterCounts.low > 0,
-                      },
-                      {
-                        id: 'hidden',
-                        label: `Hidden (${productFilterCounts.hidden})`,
-                        show: productFilterCounts.hidden > 0,
-                      },
-                    ] as {id: 'all' | 'flash' | 'low' | 'hidden'; label: string; show: boolean}[]
-                  )
-                    .filter((chip) => chip.show)
-                    .map((chip) => {
-                      const active = productFilter === chip.id;
-                      return (
-                        <button
-                          key={chip.id}
-                          type="button"
-                          onClick={() => setProductFilter(chip.id)}
-                          className={`min-h-[32px] px-2.5 shrink-0 text-[10px] font-medium uppercase tracking-[0.09em] border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#1F1D1B] border-[#1F1D1B] text-[#FAF9F7]'
-                              : 'bg-white border-[#E6E1D9] text-[#6B655E]'
-                          }`}
-                        >
-                          {chip.label}
-                        </button>
-                      );
-                    })}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
+      {/* ADD / EDIT BOUQUET (dedicated separate page) */}
+      {section === 'add_product' ? (
+        <div className="max-w-2xl mx-auto">
           <form
             onSubmit={handleSaveProduct}
-            className={`${
-              showMobileProductForm ? 'block' : 'hidden lg:block'
-            } lg:col-span-5 bg-white border border-[#1F1D1B]/10 p-3.5 sm:p-6 space-y-4 h-fit`}
+            className="bg-white border border-[#1F1D1B]/10 p-3.5 sm:p-6 space-y-4 h-fit"
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-serif text-2xl font-medium text-[#1F1D1B]">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#1F1D1B]/10">
+              <h2 className="font-serif text-[22px] sm:text-2xl font-medium text-[#1F1D1B]">
                 {editingId ? 'Edit Bouquet' : 'Add New Bouquet'}
               </h2>
               <button
                 type="button"
-                onClick={resetProductForm}
-                className="inline-flex items-center gap-1 text-[10.5px] uppercase tracking-[0.1em] text-[#6B655E] hover:text-[#1F1D1B] cursor-pointer"
+                onClick={() => {
+                  resetProductForm();
+                  setSection('products');
+                }}
+                className="inline-flex items-center gap-1 text-[10.5px] font-medium uppercase tracking-[0.1em] text-[#7A232E] hover:underline underline-offset-4 cursor-pointer"
               >
-                {editingId ? (
-                  <>
-                    <X className="w-3.5 h-3.5" />
-                    <span>Cancel edit</span>
-                  </>
-                ) : (
-                  <span className="lg:hidden inline-flex items-center gap-1">
-                    <X className="w-3.5 h-3.5" />
-                    Close
-                  </span>
-                )}
+                <X className="w-3.5 h-3.5" />
+                <span>{editingId ? 'Cancel' : 'Items'}</span>
               </button>
             </div>
 
@@ -1353,35 +1280,6 @@ export function AdminPanel({
                   Add
                 </button>
               </div>
-
-              {/* Studio Presets */}
-              <div className="pt-0.5">
-                <p className="text-[10px] text-[#6B655E] mb-1.5">Studio presets (tap to add or remove)</p>
-                <div className="grid grid-cols-2 gap-2">
-                  {STUDIO_IMAGE_OPTIONS.map((opt) => {
-                    const selected = pImages.includes(opt.url);
-                    return (
-                      <button
-                        key={opt.url}
-                        type="button"
-                        onClick={() => handleTogglePresetImage(opt.url)}
-                        className={`flex items-center gap-2 p-1.5 rounded-none border text-left text-xs transition-colors cursor-pointer ${
-                          selected
-                            ? 'border-[#7A232E] bg-[#F3F1ED]'
-                            : 'border-[#E6E1D9] bg-white hover:border-[#1F1D1B]/30'
-                        }`}
-                      >
-                        <img
-                          src={opt.url}
-                          alt={opt.label}
-                          className="w-8 h-10 object-cover shrink-0"
-                        />
-                        <span className="line-clamp-2 leading-tight">{opt.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
             </div>
 
             <div>
@@ -1439,9 +1337,68 @@ export function AdminPanel({
               </span>
             </button>
           </form>
+        </div>
+      ) : null}
+
+      {/* ITEMS / BOUQUETS LIST (dedicated separate page) */}
+      {section === 'products' ? (
+        <div className="space-y-3">
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-serif text-[21px] sm:text-2xl font-medium text-[#1F1D1B] leading-tight">
+                Bouquets{' '}
+                <span className="font-mono text-sm font-normal text-[#6B655E] tabular-nums">
+                  ({products.length})
+                </span>
+              </h2>
+            </div>
+
+            {products.length > 0 ? (
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {(
+                  [
+                    {id: 'all', label: `All (${productFilterCounts.all})`, show: true},
+                    {
+                      id: 'flash',
+                      label: `Flash Sale (${productFilterCounts.flash})`,
+                      show: productFilterCounts.flash > 0,
+                    },
+                    {
+                      id: 'low',
+                      label: `Low Stock (${productFilterCounts.low})`,
+                      show: productFilterCounts.low > 0,
+                    },
+                    {
+                      id: 'hidden',
+                      label: `Hidden (${productFilterCounts.hidden})`,
+                      show: productFilterCounts.hidden > 0,
+                    },
+                  ] as {id: 'all' | 'flash' | 'low' | 'hidden'; label: string; show: boolean}[]
+                )
+                  .filter((chip) => chip.show)
+                  .map((chip) => {
+                    const active = productFilter === chip.id;
+                    return (
+                      <button
+                        key={chip.id}
+                        type="button"
+                        onClick={() => setProductFilter(chip.id)}
+                        className={`min-h-[32px] px-2.5 shrink-0 text-[10px] font-medium uppercase tracking-[0.09em] border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#1F1D1B] border-[#1F1D1B] text-[#FAF9F7]'
+                            : 'bg-white border-[#E6E1D9] text-[#6B655E]'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+              </div>
+            ) : null}
+          </div>
 
           {/* Product Listing */}
-          <div className={`${showMobileProductForm ? 'hidden lg:block' : 'block'} lg:col-span-7`}>
+          <div>
             {filteredProducts.length === 0 ? (
               <div className="bg-white border border-[#1F1D1B]/10 p-6 text-center space-y-2">
                 <p className="text-sm text-[#6B655E]">

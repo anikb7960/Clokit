@@ -380,6 +380,9 @@ apiApp.post('/api/payments/razorpay-order', async (req: Request, res: Response) 
       mode: 'live',
       paymentStatus: 'paid_test',
       paymentRef: data.id,
+      orderId: data.id,
+      amount: Math.round(numericAmount * 100),
+      currency: 'INR',
       keyId,
       message: 'Razorpay order created.',
     });
@@ -387,6 +390,50 @@ apiApp.post('/api/payments/razorpay-order', async (req: Request, res: Response) 
     console.error('Razorpay API error:', err);
     res.status(502).json({error: 'Unable to reach Razorpay service.'});
   }
+});
+
+// Razorpay HMAC-SHA256 signature verification (server-side secret only)
+apiApp.post('/api/payments/razorpay-verify', (req: Request, res: Response) => {
+  const {razorpay_order_id, razorpay_payment_id, razorpay_signature} = req.body ?? {};
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (!keySecret) {
+    res.status(503).json({verified: false, error: 'Razorpay secret is not configured on the server.'});
+    return;
+  }
+
+  if (
+    typeof razorpay_order_id !== 'string' ||
+    typeof razorpay_payment_id !== 'string' ||
+    typeof razorpay_signature !== 'string' ||
+    !razorpay_order_id.trim() ||
+    !razorpay_payment_id.trim() ||
+    !/^[a-f0-9]{64}$/i.test(razorpay_signature.trim())
+  ) {
+    res.status(400).json({verified: false, error: 'Invalid Razorpay verification payload.'});
+    return;
+  }
+
+  const expectedHex = crypto
+    .createHmac('sha256', keySecret)
+    .update(`${razorpay_order_id.trim()}|${razorpay_payment_id.trim()}`)
+    .digest('hex');
+
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  const receivedBuf = Buffer.from(razorpay_signature.trim(), 'hex');
+  const isValid =
+    expectedBuf.length === receivedBuf.length &&
+    crypto.timingSafeEqual(expectedBuf, receivedBuf);
+
+  if (!isValid) {
+    res.status(400).json({verified: false, error: 'Payment signature verification failed.'});
+    return;
+  }
+
+  res.json({
+    verified: true,
+    paymentRef: razorpay_payment_id.trim().slice(0, 120),
+    paymentStatus: 'paid_test',
+  });
 });
 
 // Stripe checkout / intent proxy (server-side secret only)
@@ -670,20 +717,34 @@ async function getEkartToken(): Promise<string> {
     `${baseUrl}/integrations/v2/auth/token/${encodeURIComponent(clientId)}`,
     {
       method: 'POST',
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
       body: JSON.stringify({username, password}),
     },
   );
-  const loginData = (await loginRes.json()) as {
+  const rawText = await loginRes.text();
+  let loginData: {
     access_token?: string;
     token?: string;
     expires_in?: number;
     message?: string;
+    description?: string;
     error?: string;
-  };
+    statusCode?: number;
+  } = {};
+  try {
+    loginData = rawText ? (JSON.parse(rawText) as typeof loginData) : {};
+  } catch {
+    throw new Error(`Ekart returned an unexpected response (HTTP ${loginRes.status}).`);
+  }
   const token = loginData.access_token || loginData.token;
   if (!loginRes.ok || !token) {
-    throw new Error(loginData.message || loginData.error || 'Ekart authentication failed.');
+    const detail = [loginData.description, loginData.message, loginData.error]
+      .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+      .join(' — ');
+    throw new Error(detail || `Ekart authentication failed (HTTP ${loginRes.status}).`);
   }
 
   // Ekart tokens typically expire after 24 hours; cache safely for 23 hours (or expires_in - 5m).

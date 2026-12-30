@@ -2,6 +2,7 @@ import {
   Heart,
   LayoutDashboard,
   Package,
+  Plus,
   ShoppingBag,
   Star,
   Store,
@@ -17,6 +18,7 @@ interface HeaderProps {
   onTabChange: (tab: ActiveTab) => void;
   adminSection?: AdminSection;
   onAdminSectionChange?: (section: AdminSection) => void;
+  onAdminAddItem?: () => void;
 }
 
 export function Header({
@@ -24,6 +26,7 @@ export function Header({
   onTabChange,
   adminSection = 'overview',
   onAdminSectionChange,
+  onAdminAddItem,
 }: HeaderProps) {
   const {
     cartCount,
@@ -119,11 +122,87 @@ export function Header({
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#FAF9F7]/95 backdrop-blur-md border-t border-[#1F1D1B]/10 pb-safe"
       >
         {isAdminMobileNav ? (
-          <div className="grid grid-cols-4 h-[58px]">
+          <div className="grid grid-cols-5 h-[58px] items-stretch">
             {(
               [
                 {id: 'overview', label: 'Home', icon: LayoutDashboard},
                 {id: 'products', label: 'Items', icon: Package, badge: products.length},
+              ] as {id: AdminSection; label: string; icon: typeof LayoutDashboard; badge?: number}[]
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === 'admin' && adminSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    onAdminSectionChange?.(item.id);
+                    onTabChange('admin');
+                  }}
+                  className={`relative flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium uppercase tracking-[0.06em] transition-colors active:scale-[0.96] cursor-pointer ${
+                    active ? 'text-[#7A232E]' : 'text-[#6B655E]'
+                  }`}
+                >
+                  {active ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0 w-9 h-[2px] bg-[#7A232E]"
+                    />
+                  ) : null}
+                  <span className="relative">
+                    <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2 : 1.5} />
+                    {item.badge && item.badge > 0 ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute -top-1.5 -right-3 min-w-[15px] h-[15px] px-1 rounded-full bg-[#7A232E] text-[#FAF9F7] font-mono text-[9px] font-medium flex items-center justify-center tabular-nums leading-none"
+                      >
+                        {item.badge}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="mt-1 leading-none whitespace-nowrap">{item.label}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (onAdminAddItem) {
+                  onAdminAddItem();
+                } else {
+                  onAdminSectionChange?.('add_product');
+                  onTabChange('admin');
+                }
+              }}
+              aria-label="Add item"
+              title="Add item"
+              className={`relative flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium uppercase tracking-[0.06em] active:scale-[0.94] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7A232E] ${
+                activeTab === 'admin' && adminSection === 'add_product'
+                  ? 'text-[#7A232E]'
+                  : 'text-[#6B655E]'
+              }`}
+            >
+              {activeTab === 'admin' && adminSection === 'add_product' ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 w-9 h-[2px] bg-[#7A232E]"
+                />
+              ) : null}
+              <span
+                className={`-mt-4 w-10 h-10 rounded-full ring-4 ring-[#FAF9F7] shadow-[0_4px_14px_-2px_rgba(122,35,46,0.4)] transition-colors flex items-center justify-center ${
+                  activeTab === 'admin' && adminSection === 'add_product'
+                    ? 'bg-[#5E1A23] text-[#FAF9F7]'
+                    : 'bg-[#7A232E] text-[#FAF9F7] hover:bg-[#5E1A23]'
+                }`}
+              >
+                <Plus className="w-[19px] h-[19px]" strokeWidth={2.2} />
+              </span>
+              <span className="mt-1 leading-none whitespace-nowrap">Add</span>
+            </button>
+
+            {(
+              [
                 {id: 'orders', label: 'Orders', icon: ShoppingBag, badge: adminOrders.length},
                 {id: 'reviews', label: 'Reviews', icon: Star, badge: reviews.length},
               ] as {id: AdminSection; label: string; icon: typeof LayoutDashboard; badge?: number}[]
@@ -138,7 +217,7 @@ export function Header({
                     onAdminSectionChange?.(item.id);
                     onTabChange('admin');
                   }}
-                  className={`relative flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium uppercase tracking-[0.08em] transition-colors active:scale-[0.96] cursor-pointer ${
+                  className={`relative flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium uppercase tracking-[0.06em] transition-colors active:scale-[0.96] cursor-pointer ${
                     active ? 'text-[#7A232E]' : 'text-[#6B655E]'
                   }`}
                 >

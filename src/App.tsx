@@ -50,6 +50,7 @@ function StoreShell() {
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [adminSection, setAdminSection] = useState<AdminSection>('overview');
+  const [addProductTrigger, setAddProductTrigger] = useState(0);
   const [orderTrackQuery, setOrderTrackQuery] = useState('');
 
   const selectedProduct = useMemo(
@@ -132,6 +133,12 @@ function StoreShell() {
         adminSection={adminSection}
         onAdminSectionChange={(sec) => {
           setAdminSection(sec);
+          window.scrollTo({top: 0, behavior: 'smooth'});
+        }}
+        onAdminAddItem={() => {
+          setAdminSection('add_product');
+          setActiveTab('admin');
+          setAddProductTrigger((n) => n + 1);
           window.scrollTo({top: 0, behavior: 'smooth'});
         }}
       />
@@ -553,6 +560,7 @@ function StoreShell() {
               setAdminSection(sec);
               window.scrollTo({top: 0, behavior: 'smooth'});
             }}
+            addProductTrigger={addProductTrigger}
             onNavigateOrders={() => handleTabChange('orders')}
             onNavigateWishlist={() => handleTabChange('wishlist')}
             onNavigateAlerts={() => handleTabChange('alerts')}

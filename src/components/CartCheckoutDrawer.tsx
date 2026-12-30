@@ -4,15 +4,12 @@ import {
   BookmarkPlus,
   Check,
   CheckCircle2,
-  CreditCard,
   Loader2,
-  Lock,
   MapPin,
   Minus,
   Plus,
   ShoppingBag,
   Trash2,
-  Truck,
   X,
 } from 'lucide-react';
 import {useEffect, useState, type FormEvent} from 'react';
@@ -23,10 +20,60 @@ import {
   getSizeTierOption,
   LIMITS,
   type Order,
-  type PaymentMethod,
   type SavedAddress,
 } from '../types';
 import {GoogleSignInButton} from './GoogleSignInButton';
+
+interface RazorpaySuccessResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+interface RazorpayOptions {
+  key: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  order_id: string;
+  prefill?: {name?: string; email?: string; contact?: string};
+  theme?: {color?: string};
+  handler: (response: RazorpaySuccessResponse) => void;
+  modal?: {ondismiss?: () => void};
+}
+
+interface RazorpayInstance {
+  open: () => void;
+  on: (event: string, handler: (resp: {error?: {description?: string}}) => void) => void;
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: RazorpayOptions) => RazorpayInstance;
+  }
+}
+
+function loadRazorpayScript(): Promise<boolean> {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]',
+    );
+    if (existing) {
+      existing.addEventListener('load', () => resolve(Boolean(window.Razorpay)));
+      existing.addEventListener('error', () => resolve(false));
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(Boolean(window.Razorpay));
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 
 interface CartCheckoutDrawerProps {
   onOrderComplete: (order: Order) => void;
@@ -90,17 +137,9 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
   >('idle');
   const [pinMessage, setPinMessage] = useState('');
   const [giftCardNote, setGiftCardNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
-  const [gatewayConfig, setGatewayConfig] = useState({
-    upiConfigured: false,
-    razorpayConfigured: false,
-    stripeConfigured: false,
-    paypalConfigured: false,
-    paypalMode: 'sandbox',
-  });
 
   const verifyPinCode = async (rawPin: string): Promise<'valid' | 'invalid' | 'unavailable'> => {
     const cleanPin = rawPin.replace(/\D/g, '');
@@ -178,14 +217,6 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [postalCode]);
 
-  useEffect(() => {
-    if (isCartOpen) {
-      fetch('/api/payments/config')
-        .then((r) => r.json())
-        .then((data) => setGatewayConfig(data))
-        .catch(() => {});
-    }
-  }, [isCartOpen]);
 
   useEffect(() => {
     if (user) {
@@ -348,88 +379,78 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
 
     setSubmitting(true);
     try {
-      let paymentRef = 'COD';
-      let paymentStatus: 'paid_test' | 'cod_pending' = 'cod_pending';
+      const orderRes = await fetch('/api/payments/razorpay-order', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          amount: orderTotal,
+          orderNumber: 'PENDING',
+        }),
+      });
+      const orderData = (await orderRes.json()) as {
+        error?: string;
+        mode?: 'live' | 'sandbox';
+        keyId?: string;
+        orderId?: string;
+        amount?: number;
+        currency?: string;
+        paymentRef?: string;
+        paymentStatus?: 'paid_test';
+      };
+      if (!orderRes.ok || !orderData.paymentRef) {
+        throw new Error(orderData.error || 'Razorpay order initialization failed.');
+      }
 
-      if (paymentMethod === 'upi') {
-        const res = await fetch('/api/payments/upi-intent', {
+      let paymentRef = orderData.paymentRef;
+      let paymentStatus: 'paid_test' | 'cod_pending' = orderData.paymentStatus || 'paid_test';
+
+      if (orderData.mode === 'live' && orderData.keyId && orderData.orderId) {
+        const loaded = await loadRazorpayScript();
+        if (!loaded || !window.Razorpay) {
+          throw new Error('Unable to load Razorpay Checkout. Please check your internet connection.');
+        }
+
+        const rzpResult = await new Promise<RazorpaySuccessResponse>((resolve, reject) => {
+          const rzp = new window.Razorpay!({
+            key: orderData.keyId!,
+            amount: orderData.amount || Math.round(orderTotal * 100),
+            currency: orderData.currency || 'INR',
+            name: BRAND_NAME,
+            description: `Order payment (${cart.length} item${cart.length === 1 ? '' : 's'})`,
+            order_id: orderData.orderId!,
+            prefill: {
+              name: customerName.trim(),
+              email: customerEmail.trim(),
+              contact: `+91${normalizedPhone}`,
+            },
+            theme: {color: '#7A232E'},
+            handler: (response) => resolve(response),
+            modal: {
+              ondismiss: () => reject(new Error('Payment cancelled. You can try again anytime.')),
+            },
+          });
+          rzp.on('payment.failed', (resp) => {
+            reject(new Error(resp?.error?.description || 'Razorpay payment failed. Please try again.'));
+          });
+          rzp.open();
+        });
+
+        const verifyRes = await fetch('/api/payments/razorpay-verify', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            amount: orderTotal,
-            orderNumber: 'PENDING',
-          }),
+          body: JSON.stringify(rzpResult),
         });
-        const data = (await res.json()) as {
-          error?: string;
+        const verifyData = (await verifyRes.json()) as {
+          verified?: boolean;
           paymentRef?: string;
           paymentStatus?: 'paid_test';
-        };
-        if (!res.ok || !data.paymentRef) {
-          throw new Error(data.error || 'UPI payment initialization failed.');
-        }
-        paymentRef = data.paymentRef;
-        paymentStatus = data.paymentStatus || 'paid_test';
-      } else if (paymentMethod === 'razorpay') {
-        const res = await fetch('/api/payments/razorpay-order', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            amount: orderTotal,
-            orderNumber: 'PENDING',
-          }),
-        });
-        const data = (await res.json()) as {
           error?: string;
-          paymentRef?: string;
-          paymentStatus?: 'paid_test';
         };
-        if (!res.ok || !data.paymentRef) {
-          throw new Error(data.error || 'Razorpay order initialization failed.');
+        if (!verifyRes.ok || !verifyData.verified || !verifyData.paymentRef) {
+          throw new Error(verifyData.error || 'Payment verification failed.');
         }
-        paymentRef = data.paymentRef;
-        paymentStatus = data.paymentStatus || 'paid_test';
-      } else if (paymentMethod === 'stripe') {
-        const res = await fetch('/api/payments/stripe-intent', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            amount: orderTotal,
-            currency: 'inr',
-            customerEmail,
-            orderNumber: 'PENDING',
-          }),
-        });
-        const data = (await res.json()) as {
-          error?: string;
-          paymentRef?: string;
-          paymentStatus?: 'paid_test';
-        };
-        if (!res.ok || !data.paymentRef) {
-          throw new Error(data.error || 'Stripe payment initialization failed.');
-        }
-        paymentRef = data.paymentRef;
-        paymentStatus = data.paymentStatus || 'paid_test';
-      } else if (paymentMethod === 'paypal') {
-        const res = await fetch('/api/payments/paypal-order', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            amount: orderTotal,
-            currency: 'INR',
-            orderNumber: 'PENDING',
-          }),
-        });
-        const data = (await res.json()) as {
-          error?: string;
-          paymentRef?: string;
-          paymentStatus?: 'paid_test';
-        };
-        if (!res.ok || !data.paymentRef) {
-          throw new Error(data.error || 'PayPal checkout initialization failed.');
-        }
-        paymentRef = data.paymentRef;
-        paymentStatus = data.paymentStatus || 'paid_test';
+        paymentRef = verifyData.paymentRef;
+        paymentStatus = verifyData.paymentStatus || 'paid_test';
       }
 
       const created = await placeOrder({
@@ -440,7 +461,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
         city,
         postalCode,
         giftCardNote,
-        paymentMethod,
+        paymentMethod: 'razorpay',
         paymentStatus,
         paymentRef,
         shippingFee,
@@ -477,9 +498,9 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
 
   const stepIndex = step === 'bag' ? 0 : step === 'checkout' ? 1 : 2;
   const inputCls =
-    'w-full min-h-[44px] px-3.5 rounded-none bg-white border border-[#E6E1D9] text-base sm:text-sm text-[#1F1D1B] placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]';
+    'w-full min-h-[40px] sm:min-h-[44px] px-3 sm:px-3.5 rounded-none bg-white border border-[#E6E1D9] text-base sm:text-sm text-[#1F1D1B] placeholder:text-[13px] sm:placeholder:text-sm placeholder:text-[#6B655E]/70 focus:outline-none focus:border-[#7A232E]';
   const labelCls =
-    'block text-[10px] font-medium uppercase tracking-[0.12em] text-[#6B655E] mb-1.5';
+    'block text-[9.5px] sm:text-[10px] font-medium uppercase tracking-[0.11em] sm:tracking-[0.12em] text-[#6B655E] mb-1 sm:mb-1.5';
 
   return (
     <div
@@ -490,14 +511,14 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
       onClick={() => setCartOpen(false)}
     >
       <div
-        className="w-full sm:max-w-md max-h-[92vh] sm:max-h-full sm:h-full bg-[#FAF9F7] rounded-t-2xl sm:rounded-none sm:border-l border-[#1F1D1B]/10 flex flex-col animate-sheet-up sm:animate-drawer-in"
+        className="w-full sm:max-w-md max-h-[95dvh] sm:max-h-full sm:h-full bg-[#FAF9F7] rounded-t-2xl sm:rounded-none sm:border-l border-[#1F1D1B]/10 flex flex-col animate-sheet-up sm:animate-drawer-in"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header + mobile drag handle + step progress */}
         <div className="bg-[#FAF9F7] border-b border-[#1F1D1B]/10 shrink-0 rounded-t-2xl sm:rounded-none">
-          <div className="sm:hidden w-10 h-1 rounded-full bg-[#B8B1A8] mx-auto mt-2.5" />
-          <div className="h-14 px-5 flex items-center justify-between">
-            <div className="flex items-center gap-2">
+          <div className="sm:hidden w-9 h-1 rounded-full bg-[#B8B1A8] mx-auto mt-1.5" />
+          <div className="h-11 sm:h-14 px-4 sm:px-5 flex items-center justify-between">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               {step === 'checkout' ? (
                 <button
                   type="button"
@@ -508,7 +529,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                   <ArrowLeft className="w-4 h-4" strokeWidth={1.6} />
                 </button>
               ) : null}
-              <h2 className="font-serif text-2xl font-medium text-[#1F1D1B]">
+              <h2 className="font-serif text-[21px] sm:text-2xl font-medium text-[#1F1D1B] leading-none">
                 {step === 'bag'
                   ? 'Your Bag'
                   : step === 'checkout'
@@ -520,22 +541,22 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
               type="button"
               onClick={() => setCartOpen(false)}
               aria-label="Close drawer"
-              className="min-h-[40px] min-w-[40px] flex items-center justify-center hover:bg-[#F3F1ED] active:scale-[0.94] cursor-pointer"
+              className="min-h-[36px] min-w-[36px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center hover:bg-[#F3F1ED] active:scale-[0.94] cursor-pointer"
             >
               <X className="w-5 h-5" strokeWidth={1.6} />
             </button>
           </div>
 
-          <div className="px-5 pb-3.5 flex items-center gap-2">
+          <div className="px-4 sm:px-5 pb-2.5 sm:pb-3.5 flex items-center gap-2">
             {['Bag', 'Details', 'Receipt'].map((label, idx) => (
-              <div key={label} className="flex-1 flex flex-col gap-1.5">
+              <div key={label} className="flex-1 flex flex-col gap-1 sm:gap-1.5">
                 <div
                   className={`h-[2px] transition-colors ${
                     idx <= stepIndex ? 'bg-[#7A232E]' : 'bg-[#E6E1D9]'
                   }`}
                 />
                 <span
-                  className={`text-[10px] font-medium uppercase tracking-[0.12em] ${
+                  className={`text-[9px] sm:text-[10px] font-medium uppercase tracking-[0.11em] sm:tracking-[0.12em] ${
                     idx === stepIndex ? 'text-[#1F1D1B]' : 'text-[#6B655E]'
                   }`}
                 >
@@ -547,7 +568,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
         </div>
 
         {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto px-5 py-5">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 sm:py-5">
           {step === 'bag' ? (
             cart.length === 0 ? (
               <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center py-10">
@@ -654,9 +675,9 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
               </div>
             )
           ) : step === 'checkout' ? (
-            <form id="checkout-form" onSubmit={handleCheckoutSubmit} className="space-y-6">
+            <form id="checkout-form" onSubmit={handleCheckoutSubmit} className="space-y-4 sm:space-y-6">
               {!user ? (
-                <div className="p-4 bg-[#F3F1ED] border border-[#1F1D1B]/10">
+                <div className="p-3.5 sm:p-4 bg-[#F3F1ED] border border-[#1F1D1B]/10">
                   <p className="text-sm font-medium text-[#1F1D1B]">
                     Sign in to track your delivery
                   </p>
@@ -669,9 +690,9 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                 </div>
               ) : null}
 
-              <fieldset className="space-y-3.5">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <legend className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#1F1D1B]">
+              <fieldset className="space-y-2.5 sm:space-y-3.5">
+                <div className="flex items-center justify-between gap-2 mb-0.5 sm:mb-1">
+                  <legend className="text-[10.5px] sm:text-[11px] font-medium uppercase tracking-[0.12em] text-[#1F1D1B]">
                     Delivery details
                   </legend>
                   {savedAddresses.length > 0 ? (
@@ -707,7 +728,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                                 applySavedAddress(saved);
                               }
                             }}
-                            className={`flex items-start gap-2.5 p-3 border cursor-pointer transition-colors ${
+                            className={`flex items-start gap-2.5 p-2.5 sm:p-3 border cursor-pointer transition-colors ${
                               active
                                 ? 'bg-[#7A232E]/[0.04] border-[#7A232E]'
                                 : 'bg-white border-[#E6E1D9] hover:border-[#B8B1A8]'
@@ -812,8 +833,8 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                     ) : null}
                   </div>
                   {emailVerifiedByGoogle ? (
-                    <p className="mt-1 text-[11px] text-[#105B3D]">
-                      Verified email from your Google account
+                    <p className="mt-0.5 sm:mt-1 text-[10.5px] sm:text-[11px] text-[#105B3D]">
+                      Verified via Google
                     </p>
                   ) : null}
                 </div>
@@ -831,7 +852,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                           : 'border-[#E6E1D9]'
                     }`}
                   >
-                    <span className="px-3 flex items-center text-sm font-mono font-medium text-[#3F3A35] bg-[#F3F1ED] border-r border-[#E6E1D9] select-none">
+                    <span className="px-2.5 sm:px-3 flex items-center text-[13px] sm:text-sm font-mono font-medium text-[#3F3A35] bg-[#F3F1ED] border-r border-[#E6E1D9] select-none">
                       +91
                     </span>
                     <input
@@ -853,7 +874,7 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                       placeholder="10-digit mobile number"
                       aria-invalid={phoneStatus === 'invalid'}
                       aria-describedby="phone-status"
-                      className="flex-1 min-w-0 min-h-[44px] px-3 bg-white text-base sm:text-sm font-mono tabular-nums text-[#1F1D1B] placeholder:font-sans placeholder:text-[#6B655E]/70 focus:outline-none"
+                      className="flex-1 min-w-0 min-h-[40px] sm:min-h-[44px] px-3 bg-white text-base sm:text-sm font-mono tabular-nums text-[#1F1D1B] placeholder:font-sans placeholder:text-[13px] sm:placeholder:text-sm placeholder:text-[#6B655E]/70 focus:outline-none"
                     />
                     <span className="w-9 flex items-center justify-center shrink-0 pointer-events-none">
                       {phoneStatus === 'valid' ? (
@@ -900,8 +921,8 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                   />
                 </div>
 
-                <div className="space-y-2">
-                  <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5 sm:space-y-2">
+                  <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
                     <div>
                       <label htmlFor="checkout-city" className={labelCls}>
                         City &amp; State
@@ -1057,89 +1078,6 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
                 </div>
               </fieldset>
 
-              <fieldset className="space-y-2.5">
-                <legend className="text-[11px] font-medium uppercase tracking-[0.12em] text-[#1F1D1B] flex items-center gap-1.5 mb-2">
-                  <Lock className="w-3.5 h-3.5 text-[#7A232E]" strokeWidth={1.6} />
-                  Payment method
-                </legend>
-
-                {[
-                  {
-                    id: 'upi' as const,
-                    label: 'UPI (GPay, PhonePe, Paytm)',
-                    desc: gatewayConfig.upiConfigured
-                      ? 'Instant UPI transfer'
-                      : 'Instant UPI transfer (Sandbox Mode)',
-                    icon: Lock,
-                  },
-                  {
-                    id: 'razorpay' as const,
-                    label: 'Razorpay',
-                    desc: gatewayConfig.razorpayConfigured
-                      ? 'Cards, NetBanking & Wallets (Live)'
-                      : 'Cards, NetBanking & Wallets (Test Mode)',
-                    icon: CreditCard,
-                  },
-                  {
-                    id: 'stripe' as const,
-                    label: 'Stripe (Cards)',
-                    desc: gatewayConfig.stripeConfigured
-                      ? 'International & Indian cards (Live)'
-                      : 'International & Indian cards (Test Mode)',
-                    icon: CreditCard,
-                  },
-                  {
-                    id: 'paypal' as const,
-                    label: 'PayPal',
-                    desc: gatewayConfig.paypalConfigured
-                      ? `PayPal Express (${gatewayConfig.paypalMode})`
-                      : 'PayPal Express (Sandbox Mode)',
-                    icon: Lock,
-                  },
-                  {
-                    id: 'cod' as const,
-                    label: 'Cash on Delivery (COD)',
-                    desc: 'Pay in cash when your bouquet arrives',
-                    icon: Truck,
-                  },
-                ].map((opt) => {
-                  const Icon = opt.icon;
-                  const active = paymentMethod === opt.id;
-                  return (
-                    <label
-                      key={opt.id}
-                      className={`flex items-start gap-3 p-3.5 border cursor-pointer transition-colors bg-white ${
-                        active
-                          ? 'border-[#7A232E]'
-                          : 'border-[#E6E1D9] hover:border-[#B8B1A8]'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="paymentMethod"
-                        value={opt.id}
-                        checked={active}
-                        onChange={() => setPaymentMethod(opt.id)}
-                        className="mt-1 accent-[#7A232E]"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-medium text-[#1F1D1B]">{opt.label}</span>
-                          <Icon className="w-4 h-4 text-[#6B655E]" strokeWidth={1.6} />
-                        </div>
-                        <span className="block text-xs text-[#6B655E] mt-0.5">{opt.desc}</span>
-                      </div>
-                    </label>
-                  );
-                })}
-
-                {paymentMethod !== 'cod' ? (
-                  <p className="text-xs text-[#6B655E] leading-relaxed pt-1">
-                    When live merchant keys are not configured on the server, orders record a verified sandbox payment reference without charging any account.
-                  </p>
-                ) : null}
-              </fieldset>
-
               {error ? <p className="text-xs text-[#7A232E] font-medium">{error}</p> : null}
             </form>
           ) : confirmedOrder ? (
@@ -1196,10 +1134,11 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
           ) : null}
         </div>
 
-        {/* Sticky Footer totals & CTA */}
+        {/* Sticky Footer totals & CTA (compact single-row bar on mobile, expanded on desktop) */}
         {step !== 'done' && cart.length > 0 ? (
-          <div className="px-5 pt-4 pb-5 pb-safe bg-[#FAF9F7] border-t border-[#1F1D1B]/10 space-y-3 shrink-0">
-            <div className="space-y-1.5 text-sm">
+          <div className="px-4 sm:px-5 pt-3 pb-3 sm:pt-4 sm:pb-5 pb-safe bg-[#FAF9F7] border-t border-[#1F1D1B]/10 shrink-0 sm:space-y-3">
+            {/* Desktop expanded summary */}
+            <div className="hidden sm:block space-y-1.5 text-sm">
               <div className="flex justify-between text-[#6B655E]">
                 <span>Subtotal</span>
                 <span className="font-mono tabular-nums">{formatMoney(cartSubtotal)}</span>
@@ -1216,50 +1155,65 @@ export function CartCheckoutDrawer({onOrderComplete}: CartCheckoutDrawerProps) {
               </div>
             </div>
 
-            {step === 'bag' ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (!user) {
-                    setCartOpen(false);
-                    openLoginPrompt('Sign in with your Google account to continue to checkout.');
-                    return;
+            <div className="flex sm:block items-center justify-between gap-3">
+              {/* Mobile compact summary */}
+              <div className="sm:hidden min-w-0 shrink-0">
+                <p className="font-mono text-[17px] font-semibold text-[#1F1D1B] tabular-nums leading-tight">
+                  {formatMoney(orderTotal)}
+                </p>
+                <p className="text-[10px] text-[#6B655E] leading-tight mt-0.5 tabular-nums whitespace-nowrap">
+                  {shippingFee === 0
+                    ? 'Free delivery'
+                    : `${formatMoney(cartSubtotal)} + ${formatMoney(shippingFee)} ship`}
+                </p>
+              </div>
+
+              {step === 'bag' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!user) {
+                      setCartOpen(false);
+                      openLoginPrompt('Sign in with your Google account to continue to checkout.');
+                      return;
+                    }
+                    setStep('checkout');
+                  }}
+                  className="flex-1 sm:w-full min-h-[44px] sm:min-h-[48px] px-4 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[10.5px] sm:text-[11px] font-medium uppercase tracking-[0.12em] sm:tracking-[0.14em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
+                >
+                  <span className="sm:hidden">Checkout</span>
+                  <span className="hidden sm:inline">Continue to Checkout</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  form="checkout-form"
+                  disabled={
+                    submitting ||
+                    !user ||
+                    phoneStatus === 'invalid' ||
+                    pinStatus === 'invalid' ||
+                    pinStatus === 'checking'
                   }
-                  setStep('checkout');
-                }}
-                className="w-full min-h-[48px] rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.14em] hover:bg-[#5E1A23] active:scale-[0.98] transition-all cursor-pointer"
-              >
-                Continue to Checkout
-              </button>
-            ) : (
-              <button
-                type="submit"
-                form="checkout-form"
-                disabled={
-                  submitting ||
-                  !user ||
-                  phoneStatus === 'invalid' ||
-                  pinStatus === 'invalid' ||
-                  pinStatus === 'checking'
-                }
-                className="w-full min-h-[48px] rounded-none bg-[#7A232E] text-[#FAF9F7] text-[11px] font-medium uppercase tracking-[0.12em] hover:bg-[#5E1A23] active:scale-[0.98] disabled:bg-[#E6E1D9] disabled:text-[#6B655E] disabled:cursor-not-allowed transition-all cursor-pointer"
-              >
-                {submitting ? (
-                  'Placing Order...'
-                ) : (
-                  <span>
-                    {paymentMethod === 'cod'
-                      ? 'Place COD Order'
-                      : paymentMethod === 'upi'
-                        ? 'Pay via UPI'
-                        : paymentMethod === 'razorpay'
-                          ? 'Pay via Razorpay'
-                          : `Pay with ${paymentMethod === 'stripe' ? 'Stripe' : 'PayPal'}`}{' '}
-                    · <span className="font-mono tracking-normal tabular-nums">{formatMoney(orderTotal)}</span>
-                  </span>
-                )}
-              </button>
-            )}
+                  className="flex-1 sm:w-full min-h-[44px] sm:min-h-[48px] px-4 rounded-none bg-[#7A232E] text-[#FAF9F7] text-[10.5px] sm:text-[11px] font-medium uppercase tracking-[0.1em] sm:tracking-[0.12em] hover:bg-[#5E1A23] active:scale-[0.98] disabled:bg-[#E6E1D9] disabled:text-[#6B655E] disabled:cursor-not-allowed transition-all cursor-pointer whitespace-nowrap"
+                >
+                  {submitting ? (
+                    'Opening Razorpay...'
+                  ) : (
+                    <>
+                      <span>Pay with Razorpay</span>
+                      <span className="hidden sm:inline">
+                        {' '}
+                        ·{' '}
+                        <span className="font-mono tracking-normal tabular-nums">
+                          {formatMoney(orderTotal)}
+                        </span>
+                      </span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
         ) : null}
       </div>

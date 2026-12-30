@@ -21,6 +21,7 @@ import {GoogleSignInButton} from './GoogleSignInButton';
 interface LoginViewProps {
   adminSection?: AdminSection;
   onAdminSectionChange?: (section: AdminSection) => void;
+  addProductTrigger?: number;
   onNavigateOrders: () => void;
   onNavigateWishlist: () => void;
   onNavigateAlerts: () => void;
@@ -29,6 +30,7 @@ interface LoginViewProps {
 export function LoginView({
   adminSection,
   onAdminSectionChange,
+  addProductTrigger,
   onNavigateOrders,
   onNavigateWishlist,
   onNavigateAlerts,
@@ -76,6 +78,7 @@ export function LoginView({
       <AdminPanel
         activeSection={adminSection}
         onSectionChange={onAdminSectionChange}
+        addProductTrigger={addProductTrigger}
       />
     );
   }
